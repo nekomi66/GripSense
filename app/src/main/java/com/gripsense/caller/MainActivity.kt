@@ -110,6 +110,14 @@ class MainActivity : AppCompatActivity() {
 
         tvRomInfo.text = RomPrivatePermissionRouter.deviceSummary(this)
 
+        // 高级与实验区默认折叠（v19 主界面重构）：首页只留日常所需
+        findViewById<View>(R.id.btnToggleAdvanced).setOnClickListener { btn ->
+            val container = findViewById<View>(R.id.advancedContainer)
+            val expand = container.visibility != View.VISIBLE
+            container.visibility = if (expand) View.VISIBLE else View.GONE
+            (btn as? android.widget.TextView)?.text = if (expand) "高级与实验 ⌄" else "高级与实验 ›"
+        }
+
         findViewById<View>(R.id.btnRefreshPerms).setOnClickListener {
             ShizukuManager.refreshStatus()
             refreshPermissionCards()
