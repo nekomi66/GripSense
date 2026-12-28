@@ -44,7 +44,7 @@
                 android:paddingTop="4dp"
                 android:paddingEnd="10dp"
                 android:paddingBottom="4dp"
-                android:text="v21 · Apple 风格"
+                android:text="v22 · Apple 风格"
                 android:textColor="@color/apple_blue"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
@@ -191,7 +191,6 @@
 
                 <TextView
                     android:id="@+id/tvLiveTelemetry"
-                    android:visibility="gone"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
@@ -579,8 +578,7 @@
             android:id="@+id/advancedContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
+            android:orientation="vertical">
         <!-- 传感器握姿实验台 -->
         <TextView
             style="@style/AppleGroupHeader"
