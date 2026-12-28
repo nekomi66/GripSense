@@ -64,3 +64,7 @@
 - 23:20 v28 Kimi全权保活修复(8244 tokens)：START_STICKY+30s看门狗重绑监听、后台FGS启动异常兜底
   同进程直发、监听重连补投activeNotifications、CallScreening唤醒FGS、开机/更新广播恢复、
   华为自启动/电池/后台弹出引导按钮、通知渠道IMPORTANCE_LOW。
+- 23:41 v29 Kimi Flash全项目审计(4批~19.5万tokens)+胶囊闪退修复：ongoing误判守卫、通知伪移除
+  延迟核验、响铃看门狗、OFFHOOK去抖只删当前会话、核验异常解锁、纯图标兜底ongoing守卫、
+  Shizuku telecom反射可访问、NLS详情ComponentName、通知权限真检、IMU陈旧帧清零。
+  未修P1/P2清单见 kimi_audit_*.txt（双来电核验、退场动画竞态、联系人号码绑定等）。
