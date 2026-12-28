@@ -1,0 +1,283 @@
+package com.gripsense.caller.data
+
+import android.content.Context
+import com.gripsense.caller.statemachine.HandSide
+import com.gripsense.caller.util.ScreenMetricsUtil
+
+class PrefsRepository(context: Context) {
+
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        migrateLegacyLearnedCachesIfNeeded()
+    }
+
+    /**
+     * 算法大版本升级时一次性清理旧版自学习缓存（握姿原型、重力中点、坐标自动翻转、动态 IMU 极性）。
+     * 旧版本存在把左手滚转写进右手模板、把 X 轴误标为反相并持久化的问题；不清除会导致换新算法仍被旧毒数据带偏。
+     * 用户手动设置的默认弹出侧、左右热区高度、材质等偏好全部保留。
+     */
+    @Synchronized
+    private fun migrateLegacyLearnedCachesIfNeeded() {
+        val ver = prefs.getInt(KEY_ALGO_MODEL_VERSION, 0)
+        if (ver < CURRENT_ALGO_MODEL_VERSION) {
+            prefs.edit()
+                .remove("proto_l_roll").remove("proto_l_pitch")
+                .remove("proto_r_roll").remove("proto_r_pitch")
+                .remove("proto_l_w").remove("proto_r_w")
+                .remove(KEY_PROTO_L_SAMPLES).remove(KEY_PROTO_R_SAMPLES)
+                .putBoolean(KEY_GRAV_MID_LEARNED, false)
+                .remove(KEY_GRAV_MID_RAD)
+                .remove(KEY_GRAV_MID_SIGN)
+                .remove(KEY_GRAVITY_BIAS)
+                .remove(KEY_TOUCH_TRANSFORM)
+                .putFloat(KEY_IMU_POLARITY, 1f)
+                // v9：旧模板可能已被在线误标/手动切换污染，极性与校准完成标志一并重置，
+                // 升级后请重新做一次左右手校准（默认侧、材质等偏好保留）
+                .putFloat(KEY_GRAVITY_POLARITY, 1f)
+                .putBoolean(KEY_CALIBRATION_DONE, false)
+                .putInt(KEY_ALGO_MODEL_VERSION, CURRENT_ALGO_MODEL_VERSION)
+                .apply()
+        }
+    }
+
+    var defaultSide: HandSide
+        get() = if (prefs.getBoolean(KEY_DEFAULT_RIGHT, true)) HandSide.RIGHT else HandSide.LEFT
+        set(value) {
+            prefs.edit().putBoolean(KEY_DEFAULT_RIGHT, value == HandSide.RIGHT).apply()
+        }
+
+    var edgeSafeInsetDp: Int
+        get() = prefs.getInt(KEY_EDGE_INSET_DP, 0).coerceIn(0, 6)
+        set(value) {
+            prefs.edit().putInt(KEY_EDGE_INSET_DP, value.coerceIn(0, 6)).apply()
+        }
+
+    var followFingerInDemo: Boolean
+        get() = prefs.getBoolean(KEY_FOLLOW_FINGER, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_FOLLOW_FINGER, value).apply()
+        }
+
+    /** 左右手识别模型选择：BLEND / NEW_LR / CLASSIC，见 engine.HandModelMode。 */
+    var handModelModeName: String
+        get() = prefs.getString(KEY_HAND_MODEL_MODE, "BLEND") ?: "BLEND"
+        set(value) {
+            prefs.edit().putString(KEY_HAND_MODEL_MODE, value).apply()
+        }
+
+    var materialModeName: String
+        get() = prefs.getString(KEY_MATERIAL_MODE, "SYSTEM_BLUR") ?: "SYSTEM_BLUR"
+        set(value) {
+            prefs.edit().putString(KEY_MATERIAL_MODE, value).apply()
+        }
+
+    var layoutModeB: Boolean
+        get() = prefs.getBoolean(KEY_LAYOUT_B, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LAYOUT_B, value).apply()
+        }
+
+    var privacyRedactEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PRIVACY_REDACT, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PRIVACY_REDACT, value).apply()
+        }
+
+    var bluetoothMicMuteMode: Boolean
+        get() = prefs.getBoolean(KEY_BT_MIC_MODE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BT_MIC_MODE, value).apply()
+        }
+
+    var telemetryEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TELEMETRY, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_TELEMETRY, value).apply()
+        }
+
+    var palmYOffsetDp: Int
+        get() = prefs.getInt(KEY_PALM_Y_OFFSET, 48).coerceIn(40, 60)
+        set(value) {
+            prefs.edit().putInt(KEY_PALM_Y_OFFSET, value.coerceIn(40, 60)).apply()
+        }
+
+    var autoAvoidCameraGame: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_AVOID_CAMERA, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_AVOID_CAMERA, value).apply()
+        }
+
+    var blacklistPackages: MutableSet<String>
+        get() = HashSet(prefs.getStringSet(KEY_BLACKLIST, emptySet()) ?: emptySet())
+        set(value) {
+            prefs.edit().putStringSet(KEY_BLACKLIST, HashSet(value)).apply()
+        }
+
+    var imuPolaritySign: Float
+        get() = prefs.getFloat(KEY_IMU_POLARITY, 1f)
+        set(value) {
+            prefs.edit().putFloat(KEY_IMU_POLARITY, if (value < 0f) -1f else 1f).apply()
+        }
+
+    var gravityRollBiasRad: Float
+        get() = prefs.getFloat(KEY_GRAVITY_BIAS, 0f)
+        set(value) {
+            prefs.edit().putFloat(KEY_GRAVITY_BIAS, value).apply()
+        }
+
+    var gravityPolaritySign: Float
+        get() = prefs.getFloat(KEY_GRAVITY_POLARITY, 1f)
+        set(value) {
+            prefs.edit().putFloat(KEY_GRAVITY_POLARITY, if (value < 0f) -1f else 1f).apply()
+        }
+
+    var gravityMidpointLearned: Boolean
+        get() = prefs.getBoolean(KEY_GRAV_MID_LEARNED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_GRAV_MID_LEARNED, value).apply()
+        }
+
+    var gravityMidpointRad: Float
+        get() = prefs.getFloat(KEY_GRAV_MID_RAD, 0f)
+        set(value) {
+            prefs.edit().putFloat(KEY_GRAV_MID_RAD, value).apply()
+        }
+
+    var gravityMidpointSign: Float
+        get() = prefs.getFloat(KEY_GRAV_MID_SIGN, 1f)
+        set(value) {
+            prefs.edit().putFloat(KEY_GRAV_MID_SIGN, if (value < 0f) -1f else 1f).apply()
+        }
+
+    var touchTransformText: String?
+        get() = prefs.getString(KEY_TOUCH_TRANSFORM, null)
+        set(value) {
+            prefs.edit().putString(KEY_TOUCH_TRANSFORM, value).apply()
+        }
+
+    fun savePosturePrototypes(snap: com.gripsense.caller.engine.PosturePrototypeModel.PrototypeSnapshot) {
+        prefs.edit()
+            .putFloat("proto_l_roll", snap.leftRoll)
+            .putFloat("proto_l_pitch", snap.leftPitch)
+            .putFloat("proto_r_roll", snap.rightRoll)
+            .putFloat("proto_r_pitch", snap.rightPitch)
+            .putFloat("proto_l_w", snap.leftWeight)
+            .putFloat("proto_r_w", snap.rightWeight)
+            .putString(KEY_PROTO_L_SAMPLES, snap.leftSamplesData)
+            .putString(KEY_PROTO_R_SAMPLES, snap.rightSamplesData)
+            .apply()
+    }
+
+    fun loadPosturePrototypes(): com.gripsense.caller.engine.PosturePrototypeModel.PrototypeSnapshot {
+        return com.gripsense.caller.engine.PosturePrototypeModel.PrototypeSnapshot(
+            leftRoll = prefs.getFloat("proto_l_roll", 0f),
+            leftPitch = prefs.getFloat("proto_l_pitch", 0f),
+            rightRoll = prefs.getFloat("proto_r_roll", 0f),
+            rightPitch = prefs.getFloat("proto_r_pitch", 0f),
+            leftWeight = prefs.getFloat("proto_l_w", 0f),
+            rightWeight = prefs.getFloat("proto_r_w", 0f),
+            leftSamplesData = prefs.getString(KEY_PROTO_L_SAMPLES, "") ?: "",
+            rightSamplesData = prefs.getString(KEY_PROTO_R_SAMPLES, "") ?: ""
+        )
+    }
+
+    fun clearPosturePrototypes() {
+        prefs.edit()
+            .remove("proto_l_roll").remove("proto_l_pitch")
+            .remove("proto_r_roll").remove("proto_r_pitch")
+            .remove("proto_l_w").remove("proto_r_w")
+            .remove(KEY_PROTO_L_SAMPLES).remove(KEY_PROTO_R_SAMPLES)
+            .apply()
+    }
+
+    fun saveGravityMidpoint(midpointRad: Float, sign: Float) {
+        prefs.edit()
+            .putBoolean(KEY_GRAV_MID_LEARNED, true)
+            .putFloat(KEY_GRAV_MID_RAD, midpointRad)
+            .putFloat(KEY_GRAV_MID_SIGN, if (sign < 0f) -1f else 1f)
+            .apply()
+    }
+
+    fun clearGravityMidpoint() {
+        prefs.edit().putBoolean(KEY_GRAV_MID_LEARNED, false).remove(KEY_GRAV_MID_RAD).remove(KEY_GRAV_MID_SIGN).apply()
+    }
+
+    var shadowDecisionLogData: String?
+        get() = prefs.getString("shadow_decision_log", null)
+        set(value) {
+            prefs.edit().putString("shadow_decision_log", value).apply()
+        }
+
+    var calibrationDone: Boolean
+        get() = prefs.getBoolean(KEY_CALIBRATION_DONE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CALIBRATION_DONE, value).apply()
+        }
+
+    fun hotYRatio(side: HandSide): Float {
+        val key = if (side.isLeft) KEY_LEFT_HOT_Y else KEY_RIGHT_HOT_Y
+        return ScreenMetricsUtil.clampTargetRatio(prefs.getFloat(key, DEFAULT_HOT_Y_RATIO))
+    }
+
+    fun setHotYRatio(side: HandSide, ratio: Float) {
+        val key = if (side.isLeft) KEY_LEFT_HOT_Y else KEY_RIGHT_HOT_Y
+        prefs.edit().putFloat(key, ScreenMetricsUtil.clampTargetRatio(ratio)).apply()
+    }
+
+    fun learnYRatio(side: HandSide, observedRatio: Float) {
+        val old = hotYRatio(side)
+        val clampedObserved = ScreenMetricsUtil.clampTargetRatio(observedRatio)
+        val blended = old * (1f - SELF_LEARN_WEIGHT) + clampedObserved * SELF_LEARN_WEIGHT
+        setHotYRatio(side, blended)
+    }
+
+    fun saveCalibration(
+        leftRatio: Float,
+        rightRatio: Float,
+        imuPolarity: Float,
+        gravityBiasRad: Float,
+        gravityPolarity: Float
+    ) {
+        prefs.edit()
+            .putFloat(KEY_LEFT_HOT_Y, ScreenMetricsUtil.clampTargetRatio(leftRatio))
+            .putFloat(KEY_RIGHT_HOT_Y, ScreenMetricsUtil.clampTargetRatio(rightRatio))
+            .putFloat(KEY_IMU_POLARITY, if (imuPolarity < 0f) -1f else 1f)
+            .putFloat(KEY_GRAVITY_BIAS, gravityBiasRad)
+            .putFloat(KEY_GRAVITY_POLARITY, if (gravityPolarity < 0f) -1f else 1f)
+            .putBoolean(KEY_CALIBRATION_DONE, true)
+            .apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "grip_sense_prefs"
+        private const val KEY_DEFAULT_RIGHT = "default_right_hand"
+        private const val KEY_LEFT_HOT_Y = "left_hot_y_ratio"
+        private const val KEY_RIGHT_HOT_Y = "right_hot_y_ratio"
+        private const val KEY_EDGE_INSET_DP = "edge_safe_inset_dp"
+        private const val KEY_MATERIAL_MODE = "material_mode"
+        private const val KEY_HAND_MODEL_MODE = "hand_model_mode"
+        private const val KEY_FOLLOW_FINGER = "follow_finger_demo"
+        private const val KEY_LAYOUT_B = "layout_mode_b"
+        private const val KEY_PRIVACY_REDACT = "privacy_redact_enabled"
+        private const val KEY_BT_MIC_MODE = "bt_mic_mute_mode"
+        private const val KEY_TELEMETRY = "telemetry_enabled"
+        private const val KEY_PALM_Y_OFFSET = "palm_y_offset_dp"
+        private const val KEY_AUTO_AVOID_CAMERA = "auto_avoid_camera_game"
+        private const val KEY_BLACKLIST = "foreground_blacklist"
+        private const val KEY_IMU_POLARITY = "imu_polarity_sign"
+        private const val KEY_GRAVITY_BIAS = "gravity_roll_bias_rad"
+        private const val KEY_GRAVITY_POLARITY = "gravity_polarity_sign"
+        private const val KEY_CALIBRATION_DONE = "calibration_done"
+        private const val KEY_GRAV_MID_LEARNED = "gravity_mid_learned"
+        private const val KEY_GRAV_MID_RAD = "gravity_mid_rad"
+        private const val KEY_GRAV_MID_SIGN = "gravity_mid_sign"
+        private const val KEY_TOUCH_TRANSFORM = "touch_coord_transform"
+        private const val KEY_PROTO_L_SAMPLES = "proto_l_samples"
+        private const val KEY_PROTO_R_SAMPLES = "proto_r_samples"
+        private const val KEY_ALGO_MODEL_VERSION = "algo_model_version"
+        private const val CURRENT_ALGO_MODEL_VERSION = 9
+        private const val DEFAULT_HOT_Y_RATIO = 0.62f
+        const val SELF_LEARN_WEIGHT = 0.15f
+    }
+}
