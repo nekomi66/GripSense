@@ -48,3 +48,7 @@
 - 19:52 CI 打通：用户建私人仓库 nekomi66/GripSense 并提供 PAT（仅用于该仓库）。
   143 文件全量推送；Actions assembleDebug 成功（Kotlin/UI 全量编译通过，首次真编译验证）；
   artifact 配额满改走 Release 发布，build-18 APK 7.6MB 已交付用户真机测试。
+- 20:39 发布前轮：Kimi审查电话主链路(3922 tokens)P0清单；主界面重构v19：
+  首页只留引导/实时握姿/校准/模型/权限/Shizuku/设置，实验台+材质+模拟自测收进
+  「高级与实验」默认折叠；引导卡改三步(权限->校准->真电话测试)；
+  通知监听断开主动requestRebind。真电话全链路仍需用户第二部手机验证。
