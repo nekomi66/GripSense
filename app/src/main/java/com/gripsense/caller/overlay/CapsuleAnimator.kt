@@ -51,6 +51,12 @@ class CapsuleAnimator {
         anim.start()
     }
 
+    fun slideToVisible(view: View) {
+        cancelAll()
+        view.animate().cancel()
+        view.animate().translationX(0f).setDuration(160L).start()
+    }
+
     fun slideOut(view: View, targetOffsetX: Float, onFinished: () -> Unit) {
         cancelAll()
         val gen = generation

@@ -133,7 +133,7 @@ class CallNotificationParser(private val context: Context) {
      * 通话进行中的常驻通知（如微信通话接通后带免提/挂断按钮，或运营商通话中横幅）。
      */
     fun isOngoingInCallOnly(n: Notification, pkg: String): Boolean {
-        val accept = findAcceptAction(n)
+        val accept = findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, pkg)
         if (accept != null) return false
         val decline = findDeclineAction(n) != null
         val title = extractExtraText(n, Notification.EXTRA_TITLE)
@@ -145,6 +145,20 @@ class CallNotificationParser(private val context: Context) {
             decline && !hint.contains("邀请") && !hint.contains("来电")) ||
             (isVoipPackage(pkg) && decline && ongoingText)
     }
+
+    fun isStrictInCallNotification(sbn: StatusBarNotification): Boolean {
+        val n = sbn.notification ?: return false
+        if (n.category != Notification.CATEGORY_CALL ||
+            n.flags and Notification.FLAG_ONGOING_EVENT == 0
+        ) return false
+        if (isIncomingRingingNotification(sbn)) return false
+        if ((findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, sbn.packageName)) != null) return false
+        return findDeclineAction(n) != null
+    }
+
+    fun isInCallLike(sbn: StatusBarNotification): Boolean =
+        isStrictInCallNotification(sbn) ||
+            (sbn.notification?.let { isOngoingInCallOnly(it, sbn.packageName) } == true)
 
     fun parseIncomingSession(sbn: StatusBarNotification, defaultSide: HandSide): CapsuleSession? {
         if (!isIncomingRingingNotification(sbn)) return null
