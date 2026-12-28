@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,8 +24,10 @@ jobs:
           gradle-version: '8.13'
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: gripsense-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+      - name: Publish APK to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" "$APK" --title "GripSense $TAG" --notes "CI 自动构建 debug APK" || gh release upload "$TAG" "$APK" --clobber
