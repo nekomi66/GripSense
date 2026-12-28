@@ -540,7 +540,7 @@
                 <TextView android:id="@+id/tvAboutAuthor" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:lineSpacingMultiplier="1.35" android:textColor="@color/text_primary" android:textSize="15sp"
                     android:text="Nekomi\ngithub.com/nekomi66（点按打开）" />
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="引用资料与论文" android:textColor="@color/text_secondary" android:textSize="13sp" />
-                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:lineSpacingMultiplier="1.4" android:textColor="@color/text_primary" android:textSize="14sp"
+                <TextView android:id="@+id/tvLiterature" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:lineSpacingMultiplier="1.4" android:textColor="@color/text_primary" android:textSize="14sp"
                     android:text="@string/literature_list" />
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="隐私" android:textColor="@color/text_secondary" android:textSize="13sp" />
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:lineSpacingMultiplier="1.35" android:textColor="@color/text_primary" android:textSize="14sp"
