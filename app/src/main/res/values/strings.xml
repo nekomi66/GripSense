@@ -15,81 +15,81 @@
 
 3. Guo et al. 2015. Recognizing the Operating Hand from Touchscreen Traces on Smartphones. KSEM 2015. DOI:10.1007/978-3-319-25159-2_19
 
-4. Goel, Wobbrock &amp; Patel 2012. GripSense: Using Built-In Sensors to Detect Hand Posture and Pressure on Commodity Mobile Phones. UIST '12. DOI:10.1145/2380116.2380184
+4. Goel, Wobbrock &amp; Patel 2012. GripSense: Using Built-In Sensors to Detect Hand Posture and Pressure on Commodity Mobile Phones. UIST \'12. DOI:10.1145/2380116.2380184
 
-5. Goel et al. 2013. ContextType: Using Hand Posture Information to Improve Mobile Touch Screen Text Entry. CHI '13. DOI:10.1145/2470654.2481386
+5. Goel et al. 2013. ContextType: Using Hand Posture Information to Improve Mobile Touch Screen Text Entry. CHI \'13. DOI:10.1145/2470654.2481386
 
-6. Löchtefeld et al. 2015. Detecting Users Handedness for Ergonomic Adaptation of Mobile User Interfaces. MUM '15. DOI:10.1145/2836041.2836066
+6. Löchtefeld et al. 2015. Detecting Users Handedness for Ergonomic Adaptation of Mobile User Interfaces. MUM \'15. DOI:10.1145/2836041.2836066
 
-7. Avery et al. 2019. Holding Patterns: Detecting Handedness With a Moving Smartphone at Pickup. IHM '19. DOI:10.1145/3366550.3372253
+7. Avery et al. 2019. Holding Patterns: Detecting Handedness With a Moving Smartphone at Pickup. IHM \'19. DOI:10.1145/3366550.3372253
 
 8. Hörschinger, Kurz &amp; Sonnleitner 2024. Know Your Grip: Real-Time Holding Posture Recognition for Smartphones. Electronics 13(23):4596. DOI:10.3390/electronics13234596
 
 9. Hörschinger, Kurz &amp; Sonnleitner 2023. Towards Self-Adaptive User Interfaces by Holding Posture Recognition for Smartphones. ADAPTIVE 2023.
 
-10. Park &amp; Ogawa 2015. A Study on Grasp Recognition Independent of Users' Situations Using Built-in Sensors of Smartphones. UIST '15 Adjunct.
+10. Park &amp; Ogawa 2015. A Study on Grasp Recognition Independent of Users\' Situations Using Built-in Sensors of Smartphones. UIST \'15 Adjunct.
 
-11. Lim et al. 2021. HandyTrak: Recognizing the Holding Hand on a Commodity Smartphone from Body Silhouette Images. UIST '21. DOI:10.1145/3472749.3474817
+11. Lim et al. 2021. HandyTrak: Recognizing the Holding Hand on a Commodity Smartphone from Body Silhouette Images. UIST \'21. DOI:10.1145/3472749.3474817
 
-12. Zhang et al. 2022. ReflecTouch: Detecting Grasp Posture of Smartphone Using Corneal Reflection Images. CHI '22. DOI:10.1145/3491102.3517440
+12. Zhang et al. 2022. ReflecTouch: Detecting Grasp Posture of Smartphone Using Corneal Reflection Images. CHI \'22. DOI:10.1145/3491102.3517440
 
-13. Yu et al. 2019. HandSee: Enabling Full Hand Interaction on Smartphones with Front Camera-based Stereo Vision. CHI '19. DOI:10.1145/3290605.3300935
+13. Yu et al. 2019. HandSee: Enabling Full Hand Interaction on Smartphones with Front Camera-based Stereo Vision. CHI \'19. DOI:10.1145/3290605.3300935
 
-14. Cheng et al. 2013. iRotateGrasp: Automatic Screen Rotation based on Grasp of Mobile Devices. CHI '13.
+14. Cheng et al. 2013. iRotateGrasp: Automatic Screen Rotation based on Grasp of Mobile Devices. CHI \'13.
 
-15. Wimmer &amp; Boring 2009. HandSense: Discriminating Different Ways of Grasping and Holding a Tangible User Interface. TEI '09.
+15. Wimmer &amp; Boring 2009. HandSense: Discriminating Different Ways of Grasping and Holding a Tangible User Interface. TEI \'09.
 
-16. Wimmer 2011. Grasp Sensing for Human-Computer Interaction. TEI '11.
+16. Wimmer 2011. Grasp Sensing for Human-Computer Interaction. TEI \'11.
 
-17. Hinckley et al. 2016. Pre-Touch Sensing for Mobile Interaction. CHI '16. DOI:10.1145/2858036.2858095
+17. Hinckley et al. 2016. Pre-Touch Sensing for Mobile Interaction. CHI \'16. DOI:10.1145/2858036.2858095
 
-18. Le, Mayer &amp; Henze 2019. Investigating the Feasibility of Finger Identification on Capacitive Touchscreens using Deep Learning. IUI '19. DOI:10.1145/3301275.3302295
+18. Le, Mayer &amp; Henze 2019. Investigating the Feasibility of Finger Identification on Capacitive Touchscreens using Deep Learning. IUI \'19. DOI:10.1145/3301275.3302295
 
-19. Le et al. 2017. A Smartphone Prototype for Touch Interaction on the Whole Device Surface. MobileHCI '17. DOI:10.1145/3098279.3122143
+19. Le et al. 2017. A Smartphone Prototype for Touch Interaction on the Whole Device Surface. MobileHCI \'17. DOI:10.1145/3098279.3122143
 
-20. Noor et al. 2014. 28 Frames Later: Predicting Screen Touches from Back-of-Device Grip Changes. CHI '14.
+20. Noor et al. 2014. 28 Frames Later: Predicting Screen Touches from Back-of-Device Grip Changes. CHI \'14.
 
-21. Negulescu &amp; McGrenere 2015. Grip Change as an Information Side Channel for Mobile Touch Interaction. CHI '15.
+21. Negulescu &amp; McGrenere 2015. Grip Change as an Information Side Channel for Mobile Touch Interaction. CHI \'15.
 
-22. Xiao et al. 2021. BackTrack: 2D Back-of-device Interaction Through Front Touchscreen. CHI '21.
+22. Xiao et al. 2021. BackTrack: 2D Back-of-device Interaction Through Front Touchscreen. CHI \'21.
 
 23. Frank et al. 2013. Touchalytics: On the Applicability of Touchscreen Input as a Behavioral Biometric for Continuous Authentication. IEEE TIFS 8(1).
 
 24. Sitová et al. 2015. HMOG: A New Biometric Modality for Continuous Authentication of Smartphone Users. arXiv:1501.01199.
 
-25. Yang et al. 2014. A Multimodal Data Set for Evaluating Continuous Authentication Performance in Smartphones. SenSys '14. DOI:10.1145/2668332.2668366
+25. Yang et al. 2014. A Multimodal Data Set for Evaluating Continuous Authentication Performance in Smartphones. SenSys \'14. DOI:10.1145/2668332.2668366
 
 26. Belman et al. 2019. Insights from BB-MAS — A Large Dataset for Typing, Gait and Swipes of the Same Person on Desktop, Tablet and Phone. arXiv:1912.02736.
 
 27. Zaliva et al. 2015. Passive User Identification Using Sequential Analysis of Proximity Information in Touchscreen Usage Patterns.
 
-28. Häring, Reinhardt &amp; Omlor 2018. Pick Me Up and I Will Tell You Who You Are: Analyzing Pick-Up Motions to Authenticate Users. PerCom '18.
+28. Häring, Reinhardt &amp; Omlor 2018. Pick Me Up and I Will Tell You Who You Are: Analyzing Pick-Up Motions to Authenticate Users. PerCom \'18.
 
 29. Neverova et al. 2016. Learning Human Identity from Motion Patterns. IEEE Access. DOI:10.1109/ACCESS.2016.2557846
 
 30. Hao &amp; Li 2016. Towards User Re-Authentication on Mobile Devices via On-Screen Keyboard (SafeKey).
 
-31. Azenkot &amp; Zhai 2012. Touch Behavior with Different Postures on Soft Smartphone Keyboards. MobileHCI '12. DOI:10.1145/2371574.2371612
+31. Azenkot &amp; Zhai 2012. Touch Behavior with Different Postures on Soft Smartphone Keyboards. MobileHCI \'12. DOI:10.1145/2371574.2371612
 
-32. Yin et al. 2013. Making Touchscreen Keyboards Adaptive to Keys, Hand Postures, and Individuals: A Hierarchical Spatial Backoff Model Approach. CHI '13.
+32. Yin et al. 2013. Making Touchscreen Keyboards Adaptive to Keys, Hand Postures, and Individuals: A Hierarchical Spatial Backoff Model Approach. CHI \'13.
 
-33. Henze, Rukzio &amp; Boll 2011. 100,000,000 Taps: Analysis and Improvement of Touch Performance in the Large. MobileHCI '11. DOI:10.1145/2037373.2037395
+33. Henze, Rukzio &amp; Boll 2011. 100,000,000 Taps: Analysis and Improvement of Touch Performance in the Large. MobileHCI \'11. DOI:10.1145/2037373.2037395
 
-34. Henze, Rukzio &amp; Boll 2012. Observational and Experimental Investigation of Typing Behaviour using Virtual Keyboards on Mobile Devices. CHI '12.
+34. Henze, Rukzio &amp; Boll 2012. Observational and Experimental Investigation of Typing Behaviour using Virtual Keyboards on Mobile Devices. CHI \'12.
 
-35. Holz &amp; Baudisch 2011. Understanding Touch. CHI '11.
+35. Holz &amp; Baudisch 2011. Understanding Touch. CHI \'11.
 
-36. Holz &amp; Baudisch 2010. The Generalized Perceived Input Point Model and How to Double Touch Accuracy by Extracting Fingerprints. UIST '10.
+36. Holz &amp; Baudisch 2010. The Generalized Perceived Input Point Model and How to Double Touch Accuracy by Extracting Fingerprints. UIST \'10.
 
-37. Bergstrom-Lehtovirta &amp; Oulasvirta 2014. Modeling the Functional Area of the Thumb on Mobile Touchscreen Surfaces. CHI '14. DOI:10.1145/2556288.2557354
+37. Bergstrom-Lehtovirta &amp; Oulasvirta 2014. Modeling the Functional Area of the Thumb on Mobile Touchscreen Surfaces. CHI \'14. DOI:10.1145/2556288.2557354
 
-38. Boring et al. 2012. The Fat Thumb: Using the Thumb's Contact Size for Single-Handed Mobile Interaction. MobileHCI '12. DOI:10.1145/2371574.2371582
+38. Boring et al. 2012. The Fat Thumb: Using the Thumb\'s Contact Size for Single-Handed Mobile Interaction. MobileHCI \'12. DOI:10.1145/2371574.2371582
 
-39. Parhi, Karlson &amp; Bederson 2006. Target Size Study for One-Handed Thumb Use on Small Touchscreen Devices. MobileHCI '06.
+39. Parhi, Karlson &amp; Bederson 2006. Target Size Study for One-Handed Thumb Use on Small Touchscreen Devices. MobileHCI \'06.
 
-40. Karlson &amp; Bederson 2007. ThumbSpace: Generalized One-Handed Input for Touchscreen-Based Mobile Devices. INTERACT '07.
+40. Karlson &amp; Bederson 2007. ThumbSpace: Generalized One-Handed Input for Touchscreen-Based Mobile Devices. INTERACT \'07.
 
-41. Karlson, Bederson &amp; SanGiovanni 2005. AppLens and LaunchTile: Two Designs for One-Handed Thumb Use on Small Devices. CHI '05.
+41. Karlson, Bederson &amp; SanGiovanni 2005. AppLens and LaunchTile: Two Designs for One-Handed Thumb Use on Small Devices. CHI \'05.
 
 42. Karlson, Bederson &amp; Contreras-Vidal 2007. Understanding One Handed Use of Mobile Devices. Handbook of Research on User Interface Design and Evaluation for Mobile Technology.
 
@@ -99,7 +99,7 @@
 
 45. Lee, Cha &amp; Ji 2019. Investigating Smartphone Touch Area with One-Handed Interaction: Effects of Target Distance and Direction on Touch Behaviors. Int. J. Human-Computer Interaction 35(16). DOI:10.1080/10447318.2018.1554320
 
-46. Lin &amp; Lin 2015. A Study of Hand Anthropometry and Touchscreen Size of Smartphones. HIMI '15. DOI:10.1007/978-3-319-20612-7_58
+46. Lin &amp; Lin 2015. A Study of Hand Anthropometry and Touchscreen Size of Smartphones. HIMI \'15. DOI:10.1007/978-3-319-20612-7_58
 
 47. Zhu &amp; Li 2016. An Ergonomic Study on Influence of Touch-screen Phone Size on Single-hand Operation Performance. MATEC Web of Conferences 40. DOI:10.1051/matecconf/20164009001
 
@@ -107,19 +107,19 @@
 
 49. Esteves et al. 2022. One-handed Input for Mobile Devices via Motion Matching and Orbits Controls. Proc. ACM IMWUT 6(2).
 
-50. Onishi, Shizuki &amp; Tanaka 2015. Investigation of Transferring Touch Events for Controlling a Mobile Device with a Large Touchscreen. HCII '15. DOI:10.1007/978-3-319-20916-6_24
+50. Onishi, Shizuki &amp; Tanaka 2015. Investigation of Transferring Touch Events for Controlling a Mobile Device with a Large Touchscreen. HCII \'15. DOI:10.1007/978-3-319-20916-6_24
 
-51. Hakka &amp; Ando 2019. Pressure-Based One-Handed Interaction Technique for Large Smartphones Using Cursor. Asian CHI Symposium '19.
+51. Hakka &amp; Ando 2019. Pressure-Based One-Handed Interaction Technique for Large Smartphones Using Cursor. Asian CHI Symposium \'19.
 
-52. Chang et al. 2015. Understanding Users' Touch Behavior on Large Mobile Touch-Screens and Assisted Targeting by Tilting Gesture. CHI '15.
+52. Chang et al. 2015. Understanding Users\' Touch Behavior on Large Mobile Touch-Screens and Assisted Targeting by Tilting Gesture. CHI \'15.
 
-53. Corsten et al. 2019. ForceRay: Extending Thumb Reach via Force Input Stabilizes Device Grip for Mobile Touch Input. CHI '19.
+53. Corsten et al. 2019. ForceRay: Extending Thumb Reach via Force Input Stabilizes Device Grip for Mobile Touch Input. CHI \'19.
 
 54. Lai &amp; Zhang 2015. ExtendedThumb: A Target Acquisition Approach for One-Handed Interaction With Touch-Screen Mobile Phones. IEEE Trans. Human-Machine Systems.
 
-55. HeadReach: Using Head Tracking to Increase Reachability on Mobile Touch Devices. CHI '20. DOI:10.1145/3313831.3376868
+55. HeadReach: Using Head Tracking to Increase Reachability on Mobile Touch Devices. CHI \'20. DOI:10.1145/3313831.3376868
 
-56. Bergstrom-Lehtovirta, Oulasvirta &amp; Brewster 2011. The Effects of Walking Speed on Target Acquisition on a Touchscreen Interface. MobileHCI '11. （行走状态下触点分布变化，提示 IMU 门控需考虑运动状态。）
+56. Bergstrom-Lehtovirta, Oulasvirta &amp; Brewster 2011. The Effects of Walking Speed on Target Acquisition on a Touchscreen Interface. MobileHCI \'11. （行走状态下触点分布变化，提示 IMU 门控需考虑运动状态。）
 
 界面设计参考：Apple Human Interface Guidelines。</string>
 </resources>
