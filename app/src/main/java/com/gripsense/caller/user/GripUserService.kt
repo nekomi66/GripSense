@@ -1,0 +1,267 @@
+package com.gripsense.caller.user
+
+import android.content.Context
+import android.os.SystemClock
+import com.gripsense.caller.engine.TouchFeatureExtractor
+import com.gripsense.caller.ipc.IGripUserService
+import com.gripsense.caller.ipc.ITouchFeatureCallback
+import com.gripsense.caller.ipc.TouchFeatureSnapshot
+import org.lsposed.hiddenapibypass.HiddenApiBypass
+import java.lang.reflect.Method
+
+/**
+ * Shizuku UserService（严格按官方规范）：
+ * - 直接继承 IGripUserService.Stub（自身实现 IBinder）；
+ * - 不继承 android.app.Service，不调用 Context#registerReceiver；
+ * - 屏幕亮灭由主进程监听系统广播后经 AIDL 下发 startTouchMonitor / stopTouchMonitor；
+ * - 触控特征在本地纯 Kotlin 引擎 TouchFeatureExtractor 计算，仅回传压缩统计快照（不回传原始坐标序列）。
+ */
+class GripUserService : IGripUserService.Stub {
+
+    constructor() {
+        // Shizuku 无参构造兜底：尝试通过 ActivityThread 获取当前 Application 以读取 APK assets
+        try {
+            val at = Class.forName("android.app.ActivityThread")
+            val app = at.getMethod("currentApplication").invoke(null) as? Context
+            if (app != null) com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(app)
+        } catch (_: Throwable) {
+        }
+    }
+
+    constructor(context: Context) : this() {
+        com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(context)
+    }
+
+    private val extractor = TouchFeatureExtractor()
+    private val windowProbe = ForegroundWindowProbe()
+    private val callbacks = android.os.RemoteCallbackList<ITouchFeatureCallback>()
+
+    private val reader = InputEventStreamReader(extractor) {
+        pushLatestSnapshot()
+    }
+
+    @Volatile
+    private var clientWantsTouch: Boolean = false
+
+    init {
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            try {
+                HiddenApiBypass.addHiddenApiExemptions("L")
+            } catch (_: Throwable) {
+            }
+        }
+        try {
+            windowProbe.start()
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun getProtocolVersion(): Int = PROTOCOL_VERSION
+
+    @Volatile
+    private var lastTouchStartFailMs: Long = 0L
+
+    private val touchControlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "grip-touch-control").apply { isDaemon = true }
+    }
+
+    override fun startTouchMonitor(): Boolean {
+        clientWantsTouch = true
+        windowProbe.screenInteractive = true
+        // getevent -pl 探测与节点打开放到专用线程执行，Binder 线程立即返回，绝不阻塞主进程主线程
+        touchControlExecutor.execute {
+            if (!clientWantsTouch) return@execute
+            val now = SystemClock.elapsedRealtime()
+            // 上次启动失败（如 SELinux 全面拒绝节点）后 10s 内不重复 fork getevent 尝试，避免空耗功耗
+            if (now - lastTouchStartFailMs < 10_000L) return@execute
+            try {
+                val ok = reader.start()
+                if (ok) lastTouchStartFailMs = 0L else lastTouchStartFailMs = now
+                pushLatestSnapshot()
+            } catch (_: Throwable) {
+                lastTouchStartFailMs = now
+            }
+        }
+        return true
+    }
+
+    override fun stopTouchMonitor() {
+        clientWantsTouch = false
+        windowProbe.screenInteractive = false
+        touchControlExecutor.execute {
+            try {
+                reader.stop()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun isTouchMonitorRunning(): Boolean = try {
+        reader.isRunning()
+    } catch (_: Throwable) {
+        false
+    }
+
+    override fun getTouchMonitorStatus(): String = try {
+        reader.statusMessage
+    } catch (_: Throwable) {
+        "探针状态读取异常"
+    }
+
+    override fun setTouchTransform(swapAxes: Boolean, invertX: Boolean, invertY: Boolean, scaleX: Float, offsetX: Float, scaleY: Float, offsetY: Float) {
+        extractor.setTransform(
+            com.gripsense.caller.engine.TouchTransform(swapAxes, invertX, invertY, scaleX, offsetX, scaleY, offsetY)
+        )
+    }
+
+    override fun setHandModelMode(modeName: String?) {
+        com.gripsense.caller.engine.HandModelModeRegistry.mode =
+            com.gripsense.caller.engine.HandModelMode.fromName(modeName)
+    }
+
+    override fun setScreenMetrics(widthPx: Int, heightPx: Int) {
+        extractor.setScreenMetrics(widthPx, heightPx)
+    }
+
+    override fun setKeyboardVisible(visible: Boolean) {
+        extractor.setKeyboardVisible(visible, SystemClock.elapsedRealtime())
+    }
+
+    override fun resetTouchMemory(factor: Float) {
+        extractor.resetMemory(factor, SystemClock.elapsedRealtime())
+    }
+
+    override fun getTouchSnapshot(): TouchFeatureSnapshot {
+        val now = SystemClock.elapsedRealtime()
+        return TouchFeatureSnapshot.fromData(extractor.getFeatureData(now))
+    }
+
+    override fun registerCallback(callback: ITouchFeatureCallback) {
+        try {
+            callbacks.register(callback)
+            pushLatestSnapshot()
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun unregisterCallback(callback: ITouchFeatureCallback) {
+        try {
+            callbacks.unregister(callback)
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun getForegroundPackage(): String = try {
+        windowProbe.foregroundPackage()
+    } catch (_: Throwable) {
+        ""
+    }
+
+    override fun isInputMethodShown(): Boolean = try {
+        windowProbe.isInputMethodShown()
+    } catch (_: Throwable) {
+        false
+    }
+
+    override fun isForegroundFullscreen(): Boolean = try {
+        windowProbe.isForegroundFullscreen()
+    } catch (_: Throwable) {
+        false
+    }
+
+    override fun executeShell(command: String): String {
+        if (command.isBlank()) return ""
+        return ShellCommandRunner.run(command, 3500L)
+    }
+
+    override fun silentGrantNotificationListener(componentFlat: String): Boolean {
+        val out = ShellCommandRunner.run("cmd notification allow_listener $componentFlat", 2500L)
+        return !out.startsWith("ERR:") && !out.contains("Exception", ignoreCase = true)
+    }
+
+    override fun silentGrantOverlay(): Boolean {
+        val out = ShellCommandRunner.run("appops set com.gripsense.caller SYSTEM_ALERT_WINDOW allow", 2000L)
+        return !out.startsWith("ERR:")
+    }
+
+    override fun silentAddBatteryWhitelist(packageName: String): Boolean {
+        val out = ShellCommandRunner.run("dumpsys deviceidle whitelist +$packageName", 2000L)
+        return !out.startsWith("ERR:")
+    }
+
+    override fun sendKeyEvent(keyCode: Int): Boolean {
+        // 通过 shell 命令成功后输出显式标记判断真实执行结果，而非仅看 Binder 是否通信成功
+        val out = ShellCommandRunner.run("input keyevent $keyCode && echo __KEY_OK__", 2500L)
+        return out.contains("__KEY_OK__")
+    }
+
+    override fun telecomAction(action: Int): Boolean {
+        return try {
+            val smClass = Class.forName("android.os.ServiceManager")
+            val getService: Method = smClass.getMethod("getService", String::class.java)
+            val binder = getService.invoke(null, "telecom") as? android.os.IBinder ?: return false
+            val stubClass = Class.forName("com.android.internal.telecom.ITelecomService\$Stub")
+            val asInterface = stubClass.getMethod("asInterface", android.os.IBinder::class.java)
+            val service = asInterface.invoke(null, binder) ?: return false
+            val targetName = if (action == 1) "acceptRingingCall" else "endCall"
+
+            val methods = service.javaClass.methods.filter { it.name == targetName }
+            val sorted = methods.sortedBy { m -> m.parameterTypes.size }
+            val callingPkg = if (android.os.Process.myUid() == 2000) "com.android.shell" else "com.gripsense.caller"
+            for (m in sorted) {
+                val args = ArrayList<Any?>()
+                var supported = true
+                for (p in m.parameterTypes) {
+                    when {
+                        p == String::class.java -> args.add(callingPkg)
+                        p == Int::class.javaPrimitiveType || p == Int::class.javaObjectType -> args.add(0)
+                        p == Boolean::class.javaPrimitiveType || p == Boolean::class.javaObjectType -> args.add(false)
+                        else -> {
+                            supported = false
+                            break
+                        }
+                    }
+                }
+                if (!supported) continue
+                try {
+                    val res = m.invoke(service, *args.toTypedArray())
+                    if (res is Boolean && !res) continue
+                    return true
+                } catch (_: Throwable) {
+                    continue
+                }
+            }
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun pushLatestSnapshot() {
+        val now = SystemClock.elapsedRealtime()
+        val snap = TouchFeatureSnapshot.fromData(extractor.getFeatureData(now))
+        var began = false
+        try {
+            val n = callbacks.beginBroadcast()
+            began = true
+            for (i in 0 until n) {
+                try {
+                    callbacks.getBroadcastItem(i).onTouchSnapshotChanged(snap)
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            if (began) {
+                try {
+                    callbacks.finishBroadcast()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val PROTOCOL_VERSION: Int = 13
+    }
+}
