@@ -103,9 +103,10 @@ object PermissionHealthChecker {
             )
         )
 
-        val notifOk = if (Build.VERSION.SDK_INT >= 33) {
-            hasPerm(context, Manifest.permission.POST_NOTIFICATIONS)
-        } else true
+        val notifOk = context.getSystemService(NotificationManager::class.java)
+            ?.areNotificationsEnabled() == true &&
+            (Build.VERSION.SDK_INT < 33 ||
+                hasPerm(context, Manifest.permission.POST_NOTIFICATIONS))
         items.add(
             Item(
                 "notifications",

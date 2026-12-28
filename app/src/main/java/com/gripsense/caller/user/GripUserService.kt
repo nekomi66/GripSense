@@ -224,6 +224,7 @@ class GripUserService : IGripUserService.Stub {
                 }
                 if (!supported) continue
                 try {
+                    m.isAccessible = true
                     val res = m.invoke(service, *args.toTypedArray())
                     if (res is Boolean && !res) continue
                     return true

@@ -72,6 +72,29 @@ import kotlin.math.roundToInt
 object CallRuntime : OverlayWindowController.HostCallbacks {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    // Kimi Flash 胶囊闪退修复：通知伪移除延迟核验 + 响铃窗口看门狗 + OFFHOOK 去抖
+    private val notificationRemovalTasks = mutableMapOf<String, Runnable>()
+    private var offhookVerifyRunnable: Runnable? = null
+    private val ringOverlayWatchdog = object : Runnable {
+        override fun run() {
+            if (!initialized || phoneState != TelephonyManager.CALL_STATE_RINGING) return
+            val next = stack.nextDisplaySession()
+            if (next != null && !overlayController.isShowing()) {
+                showRealSession(next, isNewArrival = false)
+            }
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun startRingOverlayWatchdog() {
+        mainHandler.removeCallbacks(ringOverlayWatchdog)
+        mainHandler.postDelayed(ringOverlayWatchdog, 1000L)
+    }
+
+    private fun stopRingOverlayWatchdog() {
+        mainHandler.removeCallbacks(ringOverlayWatchdog)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var appContext: Context
@@ -362,6 +385,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     fun onNotificationPosted(sbn: StatusBarNotification) {
         mainHandler.post {
             if (!initialized) return@post
+            notificationRemovalTasks.remove(sbn.key)?.let { mainHandler.removeCallbacks(it) }
             handlePostedStatusBarNotification(sbn)
         }
     }
@@ -375,6 +399,11 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             val title = n.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()
             if (!title.isNullOrBlank()) lastKnownCallerTitle = title
             startProximityIfNeeded()
+            if (phoneState == TelephonyManager.CALL_STATE_RINGING) {
+                // 华为响铃通知更新瞬态命中 ongoing 分类，不能误判已接通收胶囊
+                startRingOverlayWatchdog()
+                return
+            }
             val removed = stack.removeByNotificationKey(sbn.key)
             if (removed != null) {
                 val displayed = overlayController.currentDisplayedSession()
@@ -408,7 +437,10 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             stack.upsert(merged)
             if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.notificationKey == sbn.key) {
                 overlayController.updateSessionContent(merged)
+            } else if (!merged.collapsedBySwipe) {
+                showRealSession(merged, isNewArrival = false)
             }
+            startRingOverlayWatchdog()
             return
         }
 
@@ -428,6 +460,20 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     fun onNotificationRemoved(notificationKey: String) {
         mainHandler.post {
             if (!initialized) return@post
+            if (phoneState == TelephonyManager.CALL_STATE_RINGING) {
+                // 通知重建 remove->post 伪移除：延迟核验，仍响铃则不销毁胶囊
+                val task = Runnable {
+                    notificationRemovalTasks.remove(notificationKey)
+                    if (phoneState == TelephonyManager.CALL_STATE_RINGING) {
+                        startRingOverlayWatchdog()
+                    } else {
+                        onNotificationRemoved(notificationKey)
+                    }
+                }
+                notificationRemovalTasks[notificationKey] = task
+                mainHandler.postDelayed(task, 1000L)
+                return@post
+            }
             ongoingCallNotifMap.remove(notificationKey)
             // 正在核验我们刚发出的接听/挂断指令时，原通知消失属于预期现象（挂断/接听后通知撤销）。
             // 此时不能取消核验任务，否则会把“成功”误报成“未生效”，也会丢失通道诊断。
@@ -463,6 +509,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             return
         }
         showRealSession(session, isNewArrival = true)
+        startRingOverlayWatchdog()
     }
 
     // ==================== 传感器实验台接口 ====================
@@ -1001,6 +1048,21 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
      * 分轨执行 + 延时状态核验 + 失败自动升级下一轨。
      */
     private suspend fun runVerifiedActionLoop(session: CapsuleSession, isAnswer: Boolean) {
+        try {
+            runVerifiedActionLoopInner(session, isAnswer)
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            OverlayEventBus.post("接听/挂断执行异常，面板已保留，可重试")
+        } finally {
+            if (pendingActionSessionId == session.sessionId) {
+                // finishVerifiedAction 已清理时此处为 null；异常/取消时兜底解锁
+                val job = pendingActionJob
+                if (job == null || !job.isActive) pendingActionSessionId = null
+            }
+        }
+    }
+
+    private suspend fun runVerifiedActionLoopInner(session: CapsuleSession, isAnswer: Boolean) {
         val label = if (isAnswer) "接听" else "挂断"
         val maxSteps = actionExecutor.maxSteps(session, isAnswer)
         val triedChannels = ArrayList<String>()
@@ -1324,6 +1386,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         phoneState = state
         when (state) {
             TelephonyManager.CALL_STATE_IDLE -> {
+                stopRingOverlayWatchdog()
+                offhookVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
+                offhookVerifyRunnable = null
                 pendingActionJob?.cancel()
                 pendingActionSessionId = null
                 actionExecutor.restoreMutedRingIfNeeded()
@@ -1340,20 +1405,33 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             }
 
             TelephonyManager.CALL_STATE_OFFHOOK -> {
-                val cur = overlayController.currentDisplayedSession()
-                if (cur != null && !cur.isSimulated && !cur.isSecondaryInCall && cur.isCarrierCall) {
-                    pendingActionJob?.cancel()
-                    pendingActionSessionId = null
-                    stack.activeSessions().filter { !it.isSimulated && it.isCarrierCall }.forEach {
-                        stack.removeById(it.sessionId)
-                    }
-                    if (stack.nextDisplaySession() == null) {
-                        closeOverlayAndStopSensors("通话已接通，响铃代理收起；拿离手机时可触发二次面板")
+                stopRingOverlayWatchdog()
+                offhookVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
+                val verify = Runnable {
+                    offhookVerifyRunnable = null
+                    if (phoneState != TelephonyManager.CALL_STATE_OFFHOOK) return@Runnable
+                    val cur = overlayController.currentDisplayedSession()
+                    if (cur != null && !cur.isSimulated && !cur.isSecondaryInCall && cur.isCarrierCall) {
+                        pendingActionJob?.cancel()
+                        pendingActionSessionId = null
+                        stack.removeById(cur.sessionId)
+                        advanceOrDismissAfterSessionEnd("通话已接通，响铃代理收起；拿离手机时可触发二次面板")
                     }
                 }
+                offhookVerifyRunnable = verify
+                mainHandler.postDelayed(verify, 1200L)
             }
 
-            TelephonyManager.CALL_STATE_RINGING -> startProximityIfNeeded()
+            TelephonyManager.CALL_STATE_RINGING -> {
+                offhookVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
+                offhookVerifyRunnable = null
+                startProximityIfNeeded()
+                startRingOverlayWatchdog()
+                val next = stack.nextDisplaySession()
+                if (next != null && !overlayController.isShowing()) {
+                    showRealSession(next, isNewArrival = false)
+                }
+            }
         }
     }
 
@@ -1363,8 +1441,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             val it = ongoingCallNotifMap.entries.iterator()
             while (it.hasNext()) if (now - it.next().value > 2 * 3600_000L) it.remove()
         }
-        return phoneState == TelephonyManager.CALL_STATE_OFFHOOK ||
-            synchronized(ongoingCallNotifMap) { ongoingCallNotifMap.isNotEmpty() }
+        if (phoneState == TelephonyManager.CALL_STATE_OFFHOOK) return true
+        if (phoneState == TelephonyManager.CALL_STATE_RINGING) return false
+        return synchronized(ongoingCallNotifMap) { ongoingCallNotifMap.isNotEmpty() }
     }
 
     private fun startProximityIfNeeded() {

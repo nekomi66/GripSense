@@ -127,11 +127,13 @@ object RomPrivatePermissionRouter {
             )
 
             "nls" -> {
-                val flatComponent = "$pkg/com.gripsense.caller.service.IncomingNotificationListenerService"
                 val detail = if (Build.VERSION.SDK_INT >= 27) {
                     Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
                         Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                        flatComponent
+                        android.content.ComponentName(
+                            pkg,
+                            "com.gripsense.caller.service.IncomingNotificationListenerService"
+                        )
                     )
                 } else null
                 val candidates = ArrayList<Intent>()
