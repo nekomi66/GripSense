@@ -30,29 +30,6 @@
             android:paddingStart="8dp"
             android:paddingEnd="8dp">
 
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:letterSpacing="-0.02"
-                android:text="智感握姿"
-                android:textColor="@color/text_primary"
-                android:textSize="34sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="6dp"
-                android:background="@drawable/bg_segment_track"
-                android:paddingStart="10dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="4dp"
-                android:text="v23 · Apple 风格"
-                android:textColor="@color/apple_blue"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
@@ -564,7 +541,7 @@
                     android:text="Nekomi\ngithub.com/nekomi66（点按打开）" />
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="引用资料与论文" android:textColor="@color/text_secondary" android:textSize="13sp" />
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:lineSpacingMultiplier="1.4" android:textColor="@color/text_primary" android:textSize="14sp"
-                    android:text="· Fernández 等，PeerJ Computer Science，2021：触摸轨迹数据集（CC BY 4.0）\n· Goel 等，UIST 2012：GripSense\n· Avery 等，2019：Holding Patterns\n· Guo 等，Sensors，2016\n· Apple Human Interface Guidelines：界面设计参考" />
+                    android:text="@string/literature_list" />
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="隐私" android:textColor="@color/text_secondary" android:textSize="13sp" />
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:lineSpacingMultiplier="1.35" android:textColor="@color/text_primary" android:textSize="14sp"
                     android:text="校准模板只保存在本机，不会上传。切换记录经过脱敏，也只保存在本机。" />
