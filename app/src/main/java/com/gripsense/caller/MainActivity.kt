@@ -193,8 +193,7 @@ class MainActivity : AppCompatActivity() {
             true
         }
         val initialPage = savedInstanceState?.getInt(KEY_SELECTED_PAGE, 0) ?: 0
-        bottomNav.selectedItemId = navIds[initialPage.coerceIn(0, navIds.lastIndex)]
-        showPage(initialPage)
+        navigateToPage(initialPage)
 
         tvVersion.text = "v${currentVersionName()}"
         findViewById<View>(R.id.tvAboutAuthor).setOnClickListener {
@@ -213,10 +212,10 @@ class MainActivity : AppCompatActivity() {
             openWeb("https://github.com/nekomi66/GripSense/blob/main/LICENSE")
         }
         findViewById<View>(R.id.btnHomeCalibrate).setOnClickListener {
-            bottomNav.selectedItemId = R.id.nav_calib
+            navigateToPage(1)
         }
         findViewById<View>(R.id.btnHomePermissions).setOnClickListener {
-            bottomNav.selectedItemId = R.id.nav_settings
+            navigateToPage(3)
         }
         findViewById<View>(R.id.btnPhoneDiag).setOnClickListener {
             showPhoneActionDiagnostics()
@@ -1056,10 +1055,21 @@ class MainActivity : AppCompatActivity() {
         pageIds.forEachIndexed { i, id ->
             findViewById<View>(id).visibility = if (i == safe) View.VISIBLE else View.GONE
         }
-        if (bottomNav.selectedItemId != navIds[safe]) {
-            bottomNav.selectedItemId = navIds[safe]
-        }
         scrollView.scrollTo(0, 0)
+    }
+
+    /**
+     * 供按钮主动切页。
+     *
+     * 注意：不能在 showPage() 里回设 bottomNav.selectedItemId。Material 的
+     * OnItemSelectedListener 在菜单项真正 setChecked 之前回调，listener 里再设一次
+     * 同一个 selectedItemId 会再次进入 showPage -> 无限递归 -> StackOverflowError。
+     * 点击切换和程序化切换都只在这里设置底部导航的选中项。
+     */
+    private fun navigateToPage(index: Int) {
+        val safe = index.coerceIn(0, navIds.lastIndex)
+        bottomNav.selectedItemId = navIds[safe]
+        showPage(safe)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
