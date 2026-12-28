@@ -472,6 +472,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         mainHandler.post {
             foregroundPreviewActive = active
             if (active && isScreenInteractive()) {
+                // 回到首页时从磁盘重载校准模板（v17）：校准保存与运行时内存脱节时
+                // （如保存回调与进程状态竞态），保证首页立刻用上最新模板。
+                postureModel.restore(prefs.loadPosturePrototypes())
                 startImuAndFusionLoop()
                 if (!overlayController.isShowing()) {
                     // 首页/测试页预览会话初始化施密特触发器（修复旧版 beginNewSession 未调用导致 committedSide 默认卡 RIGHT 且 inInitialWindow=false）
