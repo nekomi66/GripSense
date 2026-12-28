@@ -127,6 +127,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
         tabs.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener { showPage(i) } }
+                // 文献列表：DOI 直链可点击
+        run {
+            val tv = findViewById<android.widget.TextView>(R.id.tvLiterature)
+            val text = getString(R.string.literature_list)
+            val spannable = android.text.SpannableString(text)
+            val doiRegex = Regex("""DOI:(10\.\S+)""")
+            for (m in doiRegex.findAll(text)) {
+                val doi = m.groupValues[1].trimEnd('.', ',', ')')
+                spannable.setSpan(
+                    android.text.style.URLSpan("https://doi.org/" + doi),
+                    m.range.first, m.range.last + 1,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            tv.text = spannable
+            tv.movementMethod = android.text.method.LinkMovementMethod.getInstance()
+        }
         findViewById<View>(R.id.tvAboutAuthor).setOnClickListener {
             startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/nekomi66")))
         }
