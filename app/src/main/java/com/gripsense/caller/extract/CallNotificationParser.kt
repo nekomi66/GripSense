@@ -1,0 +1,340 @@
+package com.gripsense.caller.extract
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Process
+import android.service.notification.StatusBarNotification
+import com.gripsense.caller.statemachine.CapsuleSession
+import com.gripsense.caller.statemachine.HandSide
+import com.gripsense.caller.util.BitmapCircleUtil
+import com.gripsense.caller.util.ScreenMetricsUtil
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * 来电通知解析器（规格书 3.1、3.2、3.4、5.2）：
+ *
+ * 触发判定：
+ * - CATEGORY_CALL 且具备来电特征（非纯“通话中”状态通知）；
+ * - 含 fullScreenIntent 且含接听/挂断特征；
+ * - 明确匹配到“接听”Action 的 VoIP/电话通知；
+ * - 区分来电响铃（RINGING）与通话进行常驻通知（ONGOING，无接听按钮且有挂断/结束按钮且文案提示通话中）。
+ *
+ * 信息提取：
+ * - EXTRA_TITLE（联系人姓名或陌生号码）+ EXTRA_TEXT（归属地/骚扰标记/邀请文案）；
+ * - LargeIcon 微缩圆头像（18dp）+ 来源应用 12dp 小图标；
+ * - UserHandle 与主空间比较识别双开/分身应用（[分身] 角标）；
+ * - 接听/挂断 Action 的 PendingIntent 独立捕获并绑定到会话。
+ */
+class CallNotificationParser(private val context: Context) {
+
+
+    /**
+     * 无文字纯图标 Action 的位置兜底：运营商通话/带 FSI 且至少 2 个按钮时，首个为接听、末个为挂断（Android 电话通知惯例）。
+     */
+    private fun fallbackCarrierAcceptAction(n: Notification, pkg: String): Notification.Action? {
+        val actions = n.actions ?: return null
+        if (actions.size < 2) return null
+        if (!isCarrierPackage(pkg) && n.category != Notification.CATEGORY_CALL && n.fullScreenIntent == null) return null
+        return actions.firstOrNull { it.actionIntent != null }
+    }
+
+    private fun fallbackCarrierDeclineAction(n: Notification, pkg: String, resolvedAccept: Notification.Action?): Notification.Action? {
+        val actions = n.actions ?: return null
+        if (actions.size < 2) return null
+        if (!isCarrierPackage(pkg) && n.category != Notification.CATEGORY_CALL && n.fullScreenIntent == null) return null
+        return actions.lastOrNull { it.actionIntent != null && it != resolvedAccept }
+    }
+
+    companion object {
+        private val VOIP_PACKAGE_LABELS = mapOf(
+            "com.tencent.mm" to "微信",
+            "com.tencent.wework" to "企微",
+            "com.dingtalk" to "钉钉",
+            "com.alibaba.android.rimet" to "钉钉",
+            "com.ss.android.lark" to "飞书",
+            "com.huawei.meetime" to "畅连",
+            "org.telegram.messenger" to "TG"
+        )
+
+        private val KNOWN_CALL_PACKAGES = setOf(
+            "com.android.incallui", "com.android.phone", "com.android.dialer",
+            "com.google.android.dialer", "com.huawei.incallui", "com.hihonor.incallui",
+            "com.huawei.meetime", "com.tencent.mm", "com.tencent.wework",
+            "com.dingtalk", "com.alibaba.android.rimet", "com.ss.android.lark",
+            "org.telegram.messenger"
+        )
+
+        private val DECLINE_KEYWORDS = listOf(
+            "挂断", "拒接", "拒绝", "结束通话", "decline", "reject",
+            "hang up", "hangup", "end call", "end_call"
+        )
+        private val ACCEPT_KEYWORDS = listOf("接听", "接受", "应答", "accept", "answer")
+        private val MISSED_CALL_KEYWORDS = listOf("未接", "missed call", "语音信箱", "voicemail", "回拨", "call back")
+    }
+
+    private val iconCache = ConcurrentHashMap<String, Bitmap>()
+    private val phoneRegex = Regex("""(\+?\d[\d\s\-]{5,20}\d)""")
+
+    fun isCarrierPackage(pkg: String): Boolean {
+        return pkg.contains("incallui", ignoreCase = true) ||
+            pkg.contains("callui", ignoreCase = true) ||
+            pkg.contains("telecom", ignoreCase = true) ||
+            pkg.contains("dialer", ignoreCase = true) ||
+            pkg == "com.android.phone" ||
+            pkg == "com.android.telecom" ||
+            pkg == "com.android.contacts" // 部分国产 ROM 拨号通知挂在联系人/电话包下
+    }
+
+    fun isVoipPackage(pkg: String): Boolean {
+        return VOIP_PACKAGE_LABELS.containsKey(pkg)
+    }
+
+    private fun extractExtraText(n: Notification, key: String): String {
+        return n.extras?.getCharSequence(key)?.toString()?.trim().orEmpty()
+    }
+
+    private fun isMissedOrVoicemailNotification(n: Notification): Boolean {
+        if (n.category == Notification.CATEGORY_MISSED_CALL) return true
+        val title = extractExtraText(n, Notification.EXTRA_TITLE)
+        val text = extractExtraText(n, Notification.EXTRA_TEXT)
+        val combined = "$title $text"
+        return MISSED_CALL_KEYWORDS.any { combined.contains(it, ignoreCase = true) }
+    }
+
+    /**
+     * 判断是否为响铃中的来电通知。
+     */
+    fun isIncomingRingingNotification(sbn: StatusBarNotification): Boolean {
+        if (sbn.packageName == context.packageName && !com.gripsense.caller.debug.CallSimulator.isTestCallNotification(sbn.notification)) return false
+        val n = sbn.notification ?: return false
+        if (isMissedOrVoicemailNotification(n)) return false
+        if (isOngoingInCallOnly(n, sbn.packageName)) return false
+
+        val accept = findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, sbn.packageName)
+        if (accept != null) return true
+
+        val categoryCall = n.category == Notification.CATEGORY_CALL
+        val fsi = n.fullScreenIntent != null
+        val decline = findDeclineAction(n) != null
+        val knownPkg = KNOWN_CALL_PACKAGES.contains(sbn.packageName) || isCarrierPackage(sbn.packageName)
+
+        if (categoryCall && (knownPkg || isCarrierPackage(sbn.packageName))) return true
+        if (fsi && (decline || knownPkg)) return true
+        if (knownPkg && decline && sbn.isOngoing) return true
+        return false
+    }
+
+    /**
+     * 通话进行中的常驻通知（如微信通话接通后带免提/挂断按钮，或运营商通话中横幅）。
+     */
+    fun isOngoingInCallOnly(n: Notification, pkg: String): Boolean {
+        val accept = findAcceptAction(n)
+        if (accept != null) return false
+        val decline = findDeclineAction(n) != null
+        val title = extractExtraText(n, Notification.EXTRA_TITLE)
+        val text = extractExtraText(n, Notification.EXTRA_TEXT)
+        val hint = "$title $text"
+        val ongoingText = hint.contains("通话中") || hint.contains("正在通话") ||
+            hint.contains("通话时长") || hint.contains("on a call", ignoreCase = true)
+        return (n.category == Notification.CATEGORY_CALL && n.flags and Notification.FLAG_ONGOING_EVENT != 0 &&
+            decline && !hint.contains("邀请") && !hint.contains("来电")) ||
+            (isVoipPackage(pkg) && decline && ongoingText)
+    }
+
+    fun parseIncomingSession(sbn: StatusBarNotification, defaultSide: HandSide): CapsuleSession? {
+        if (!isIncomingRingingNotification(sbn)) return null
+        val n = sbn.notification ?: return null
+        val pkg = sbn.packageName
+
+        val rawTitle = extractExtraText(n, Notification.EXTRA_TITLE)
+        val rawText = extractExtraText(n, Notification.EXTRA_TEXT).ifEmpty {
+            extractExtraText(n, Notification.EXTRA_BIG_TEXT)
+        }
+
+        if (rawTitle.isBlank() && rawText.isBlank()) return null
+
+        val titleLooksLikeNumber = containsLongDigits(rawTitle)
+        val combinedText = "$rawTitle $rawText"
+        val isVideo = combinedText.contains("视频") || combinedText.contains("video", ignoreCase = true)
+
+        val clone = detectClone(sbn)
+        val srcLabel = friendlySourceLabel(pkg)
+        val srcIcon = loadSourceAppIcon(pkg)
+        val avatar = loadLargeIconCircle(n)
+
+        val digits = extractDigits(rawTitle).ifEmpty { extractDigits(rawText) }
+        val title: String
+        val subtitle: String
+        val titleSp: Float
+
+        if (titleLooksLikeNumber && rawTitle.isNotBlank()) {
+            // 陌生来电：微缩分段号（如 138····8848）
+            title = formatMicroNumber(rawTitle, digits)
+            titleSp = 10.5f
+            subtitle = buildStrangerSubtitle(rawText, srcLabel, isVideo)
+        } else {
+            // 已存联系人或昵称
+            title = rawTitle.ifBlank { rawText.take(10) }
+            titleSp = 12f
+            subtitle = when {
+                isVideo -> "$srcLabel 视频来电"
+                digits.length >= 7 && !isVoipPackage(pkg) -> "尾号${digits.takeLast(4)}"
+                rawText.isNotBlank() && rawText.length <= 6 && !rawText.contains("邀请") -> rawText
+                else -> if (isVoipPackage(pkg)) "$srcLabel 语音来电" else if (digits.length >= 4) "尾号${digits.takeLast(4)}" else "手机来电"
+            }
+        }
+
+        val acceptAction = findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, pkg)
+        val declineAction = findDeclineAction(n) ?: fallbackCarrierDeclineAction(n, pkg, acceptAction)
+        val acceptPi = acceptAction?.actionIntent
+        val declinePi = declineAction?.actionIntent
+        val carrier = isCarrierPackage(pkg)
+
+        return CapsuleSession(
+            sessionId = "call_${sbn.key}",
+            notificationKey = sbn.key,
+            packageName = pkg,
+            sourceLabel = srcLabel,
+            sourceAppIcon = srcIcon,
+            title = title,
+            subtitle = subtitle,
+            titleSp = titleSp,
+            isVideo = isVideo,
+            isClone = clone,
+            isSecondaryInCall = false,
+            isSimulated = false,
+            avatarBitmap = avatar,
+            avatarLabel = if (titleLooksLikeNumber || title.isBlank()) "" else title.take(1),
+            avatarColor = colorForName(title),
+            side = defaultSide,
+            timestampMs = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            acceptActionIntent = acceptPi,
+            declineActionIntent = declinePi,
+            contentIntent = n.contentIntent,
+            isCarrierCall = carrier
+        )
+    }
+
+    private fun buildStrangerSubtitle(rawText: String, srcLabel: String, isVideo: Boolean): String {
+        if (isVoipPackage(srcLabelToPackageFallback(srcLabel)) && isVideo) return "$srcLabel 视频来电"
+        if (rawText.isBlank()) return srcLabel
+        // 去除与标题重复的数字部分，保留归属地/标记
+        val cleaned = phoneRegex.replace(rawText, "").replace(" ", "").trim()
+        return when {
+            cleaned.length in 2..6 -> cleaned
+            cleaned.isBlank() -> if (isVideo) "$srcLabel 视频来电" else srcLabel
+            else -> cleaned.take(6)
+        }
+    }
+
+    private fun srcLabelToPackageFallback(label: String): String {
+        return VOIP_PACKAGE_LABELS.entries.firstOrNull { it.value == label }?.key ?: ""
+    }
+
+    private fun containsLongDigits(text: String): Boolean {
+        return text.count { it.isDigit() } >= 7
+    }
+
+    private fun extractDigits(text: String): String {
+        val m = phoneRegex.find(text) ?: return ""
+        return m.groupValues[1].filter { it.isDigit() }
+    }
+
+    private fun formatMicroNumber(raw: String, digits: String): String {
+        if (digits.length == 11 && digits.startsWith("1")) {
+            return "${digits.substring(0, 3)}····${digits.substring(7)}"
+        }
+        if (digits.length >= 9) {
+            return "${digits.take(3)}···${digits.takeLast(4)}"
+        }
+        return raw.replace(" ", "").take(13)
+    }
+
+    fun friendlySourceLabel(pkg: String): String {
+        if (isCarrierPackage(pkg)) return "手机"
+        VOIP_PACKAGE_LABELS[pkg]?.let { return it }
+        return try {
+            val pm = context.packageManager
+            val label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            label.take(4)
+        } catch (_: Throwable) {
+            "来电"
+        }
+    }
+
+    fun loadSourceAppIcon(pkg: String): Bitmap? {
+        iconCache[pkg]?.let { return it }
+        return try {
+            val d = context.packageManager.getApplicationIcon(pkg)
+            val bmp = BitmapCircleUtil.drawableToBitmap(d, ScreenMetricsUtil.dp(context, 12f))
+            iconCache[pkg] = bmp
+            bmp
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun loadLargeIconCircle(n: Notification): Bitmap? {
+        return try {
+            val icon = n.getLargeIcon() ?: return null
+            val drawable = icon.loadDrawable(context) ?: return null
+            BitmapCircleUtil.iconToCircle(
+                drawable,
+                ScreenMetricsUtil.dp(context, 18f),
+                Color.argb(90, 255, 255, 255)
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun detectClone(sbn: StatusBarNotification): Boolean {
+        return try {
+            val user = sbn.user
+            val myUser = Process.myUserHandle()
+            if (user != null && user != myUser) {
+                true
+            } else {
+                // 部分华为分身 userId=999 与主用户对象不一致
+                sbn.userId != 0 && sbn.userId != 10
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun colorForName(title: String): Int {
+        val palette = intArrayOf(
+            Color.rgb(38, 132, 216), Color.rgb(22, 163, 74), Color.rgb(124, 92, 210),
+            Color.rgb(219, 112, 42), Color.rgb(196, 64, 110), Color.rgb(22, 150, 160)
+        )
+        val idx = (title.hashCode() and 0x7FFFFFFF) % palette.size
+        return palette[idx]
+    }
+
+    private fun actionTitleMatches(title: CharSequence?, keywords: List<String>): Boolean {
+        val t = title?.toString()?.trim()?.lowercase() ?: return false
+        if (t.isEmpty()) return false
+        if (keywords == ACCEPT_KEYWORDS && (t.contains("不接") || t.contains("拒") || t.contains("decline"))) return false
+        return keywords.any { t.contains(it.lowercase()) }
+    }
+
+    fun findAcceptAction(n: Notification): Notification.Action? {
+        return n.actions?.firstOrNull { actionTitleMatches(it.title, ACCEPT_KEYWORDS) }
+    }
+
+    fun findDeclineAction(n: Notification): Notification.Action? {
+        return n.actions?.firstOrNull { actionTitleMatches(it.title, DECLINE_KEYWORDS) }
+    }
+
+    private fun findActionIntents(n: Notification): Pair<PendingIntent?, PendingIntent?> {
+        val accept = findAcceptAction(n)?.actionIntent
+        val decline = findDeclineAction(n)?.actionIntent
+        return Pair(accept, decline)
+    }
+}
