@@ -223,6 +223,9 @@ class MainActivity : AppCompatActivity() {
 
         setupCloudUi()
 
+        findViewById<View>(R.id.btnRomKeepAlive).setOnClickListener {
+            com.gripsense.caller.service.RomSettings.openAll(this)
+        }
         findViewById<View>(R.id.btnRefreshPerms).setOnClickListener {
             ShizukuManager.refreshStatus()
             refreshPermissionCards()

@@ -15,6 +15,7 @@ class App : Application() {
         instance = this
         com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(this)
         CallRuntime.init(this)
+        com.gripsense.caller.service.CallOverlayService.ensureRunning(this)
     }
 
     companion object {
