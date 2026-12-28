@@ -1,0 +1,1872 @@
+@file:Suppress("DEPRECATION")
+
+package com.gripsense.caller.statemachine
+
+import android.Manifest
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.service.notification.StatusBarNotification
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyManager
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.gripsense.caller.App
+import com.gripsense.caller.action.CallActionExecutor
+import com.gripsense.caller.audio.AudioRouteHelper
+import com.gripsense.caller.data.PrefsRepository
+import com.gripsense.caller.debug.CallSimulator
+import com.gripsense.caller.debug.TelemetryOverlayController
+import com.gripsense.caller.engine.GateEvaluator
+import com.gripsense.caller.engine.ImuTuning
+import com.gripsense.caller.engine.TouchFeatureData
+import com.gripsense.caller.engine.TouchTransform
+import com.gripsense.caller.engine.TouchTransformCalibrator
+import com.gripsense.caller.engine.TouchFeatureExtractor
+import android.view.MotionEvent
+import com.gripsense.caller.engine.GripFusionEngine
+import com.gripsense.caller.engine.YAxisEstimator
+import com.gripsense.caller.extract.CallNotificationParser
+import com.gripsense.caller.extract.ContactEnricher
+import com.gripsense.caller.filter.ForegroundBlacklistFilter
+import com.gripsense.caller.ipc.TouchFeatureSnapshot
+import com.gripsense.caller.overlay.OverlayWindowController
+import com.gripsense.caller.service.CallOverlayService
+import com.gripsense.caller.service.IncomingNotificationListenerService
+import com.gripsense.caller.shizuku.ShizukuManager
+import com.gripsense.caller.sensor.ImuOnDemandSampler
+import com.gripsense.caller.sensor.ProximitySensorMonitor
+import com.gripsense.caller.util.HapticUtil
+import com.gripsense.caller.util.ScreenMetricsUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * 主进程核心业务运行时（单例）。
+ *
+ * 本轮重点修正：
+ * 1. 接听/挂断「真实状态核验闭环」：不再把 PendingIntent.send() 未抛异常当作成功；而是分轨发送 -> 延时读取真实电话状态与通知存活核验
+ *    -> 未生效自动升级下一轨 -> 全部失败保留面板并给出明确诊断，绝不收起假装成功。动作执行期间防连点。
+ * 2. 演示默认使用传感器判定左右手：模拟弹出即启动 50Hz IMU 与融合循环，初始侧取当前传感器/触控先验，后续换手由融合引擎真实驱动；
+ *    用户也可通过偏好开关切换为「指尖位置演示」对比跟手位置。
+ * 3. 测试通知闭环：自家测试通知由解析器专用放行，通知原生 Action 触发后撤销横幅触发 NLS onNotificationRemoved 完整闭环。
+ * 4. 实验台传感器数据流：仅当首页开启且页面在前台时采样，离开/关闭立即释放，待机零唤醒。
+ */
+@Suppress("DEPRECATION")
+object CallRuntime : OverlayWindowController.HostCallbacks {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private lateinit var appContext: Context
+    private lateinit var prefs: PrefsRepository
+    private lateinit var parser: CallNotificationParser
+    private lateinit var actionExecutor: CallActionExecutor
+    private lateinit var audioRouteHelper: AudioRouteHelper
+    private lateinit var blacklistFilter: ForegroundBlacklistFilter
+    private lateinit var gateEvaluator: GateEvaluator
+    private lateinit var fusionEngine: GripFusionEngine
+
+    private val stack = ActiveCallStack()
+    private lateinit var overlayController: OverlayWindowController
+    private lateinit var telemetryController: TelemetryOverlayController
+    private val proximityMonitorHolder = arrayOfNulls<ProximitySensorMonitor>(1)
+    private var imuSampler: ImuOnDemandSampler? = null
+
+    @Volatile
+    private var initialized: Boolean = false
+
+    @Volatile
+    var notificationListenerConnected: Boolean = false
+        private set
+
+    private var phoneState: Int = TelephonyManager.CALL_STATE_IDLE
+    private var fusionJob: Job? = null
+    private var pressLocked: Boolean = false
+    private var lastSwitchTriggerMs: Long = 0L
+    private var manualOverrideUntilMs: Long = 0L
+    private var lastOnlineLearnMs: Long = 0L
+    @Volatile
+    private var forceTelemetryRefresh: Boolean = false
+
+    @Volatile
+    private var latestTouchData: TouchFeatureData? = null
+
+    private val localUiTouchExtractor = TouchFeatureExtractor()
+    private val postureModel = com.gripsense.caller.engine.PosturePrototypeModel()
+    private val shadowLog = com.gripsense.caller.engine.ShadowDecisionLog()
+
+    @Volatile
+    private var foregroundPreviewActive: Boolean = false
+
+    @Volatile
+    private var manualLearnUntilMs: Long = 0L
+    // 速记代次：连点左右速记时旧任务的延迟回调不得覆盖新任务（Kimi 评审 P0 竞态类）
+    private var learnGeneration: Int = 0
+
+    private var lastProtoSaveMs: Long = 0L
+    private val touchCalibrator = TouchTransformCalibrator()
+
+    @Volatile
+    private var lastLocalUiTouchMs: Long = 0L
+
+    @Volatile
+    private var lastUiTouchXNorm: Float = -1f
+
+    @Volatile
+    private var lastUiTouchYNorm: Float = -1f
+
+    private var lastUiCalSampleMs: Long = 0L
+
+    @Volatile
+    private var localUiKeyboardVisible: Boolean = false
+
+    /** 本地键盘标志只在 App 内触摸新鲜时有效（v9）：旧版离开 App 后标志残留，来电被永久判为键盘冻结。 */
+    private fun effectiveLocalKeyboardVisible(nowMs: Long): Boolean =
+        localUiKeyboardVisible && lastLocalUiTouchMs > 0L && nowMs - lastLocalUiTouchMs <= 4000L
+
+    fun clearLocalUiState() {
+        localUiKeyboardVisible = false
+        localUiTouchExtractor.setKeyboardVisible(false, android.os.SystemClock.elapsedRealtime())
+    }
+    private var lastRawTouchTimeFedMs: Long = 0L
+
+    @Volatile
+    private var appliedTouchTransform: TouchTransform = TouchTransform()
+
+    @Volatile
+    private var touchStreamRunningCache: Boolean = false
+
+    @Volatile
+    private var keyboardVisibleCache: Boolean = false
+
+    private var lastKeyboardSentState: Boolean = false
+    private var keyboardCacheRefreshMs: Long = 0L
+    private var lastTouchHealthCheckMs: Long = 0L
+
+    // 动作核验状态
+    private var pendingActionSessionId: String? = null
+    private var pendingActionJob: Job? = null
+
+    // 传感器实验台状态（仅 UI 前台开启时激活）
+    @Volatile
+    private var labStreaming: Boolean = false
+    private var labDemoSessionId: String? = null
+
+    private val ongoingCallNotifMap = HashMap<String, Long>()
+    private var lastKnownCallerTitle: String = "通话中"
+    private var secondaryTogglePreviewState: Boolean = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            mainHandler.post {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_ON -> onScreenOn()
+                    Intent.ACTION_SCREEN_OFF -> onScreenOff()
+                    Intent.ACTION_USER_PRESENT -> refreshPrivacyState()
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private val phoneStateListener = object : PhoneStateListener() {
+        override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+            mainHandler.post { handlePhoneStateChanged(state) }
+        }
+    }
+
+    fun init(context: Context) {
+        if (initialized) return
+        initialized = true
+        appContext = context.applicationContext
+        prefs = PrefsRepository(appContext)
+        com.gripsense.caller.engine.HandModelModeRegistry.mode =
+            com.gripsense.caller.engine.HandModelMode.fromName(prefs.handModelModeName)
+        parser = CallNotificationParser(appContext)
+        actionExecutor = CallActionExecutor(appContext)
+        audioRouteHelper = AudioRouteHelper(appContext)
+        blacklistFilter = ForegroundBlacklistFilter(appContext)
+        gateEvaluator = GateEvaluator()
+        fusionEngine = GripFusionEngine()
+
+        overlayController = OverlayWindowController(appContext)
+        overlayController.hostCallbacks = this
+        overlayController.redactForDisplay = shouldRedactNow()
+        telemetryController = TelemetryOverlayController(appContext)
+
+        ShizukuManager.init(appContext)
+        ShizukuManager.statusListener = { state ->
+            mainHandler.post { onShizukuStateChanged(state) }
+        }
+        localUiTouchExtractor.setScreenMetrics(
+            ScreenMetricsUtil.screenSize(appContext).x,
+            ScreenMetricsUtil.screenSize(appContext).y
+        )
+        postureModel.restore(prefs.loadPosturePrototypes())
+        shadowLog.decode(prefs.shadowDecisionLogData)
+        appliedTouchTransform = TouchTransform.deserialize(prefs.touchTransformText)
+        ShizukuManager.applyTouchTransform(appliedTouchTransform)
+
+        ShizukuManager.snapshotListener = { snap ->
+            val d = snap.toFeatureData()
+            latestTouchData = d
+            if (d.rawXNorm >= 0f && d.rawInputTimeMs > 0L) {
+                mainHandler.post {
+                    if (d.rawInputTimeMs > lastRawTouchTimeFedMs) {
+                        lastRawTouchTimeFedMs = d.rawInputTimeMs
+                        touchCalibrator.addRawTouch(d.rawXNorm, d.rawYNorm, d.rawInputTimeMs)
+                    }
+                }
+            }
+        }
+        fusionEngine.updateTuning(currentImuTuning())
+        // 注意：不再挂接「动态 IMU 极性在线翻转持久化」与「盲换手回填模板」回调，二者是旧版左右自污染的根源。
+        fusionEngine.onGravityMidpointLearned = { midRad, sign ->
+            mainHandler.post {
+                prefs.saveGravityMidpoint(midRad, sign)
+                fusionEngine.updateTuning(currentImuTuning())
+            }
+        }
+
+        registerScreenReceiver()
+        registerPhoneStateListener()
+
+        if (isScreenInteractive()) {
+            ShizukuManager.notifyScreenInteractive(true)
+        }
+
+        syncTelemetryWindowVisibility()
+        OverlayEventBus.postTelemetry("STANDBY · IMU 零唤醒 · 待机")
+    }
+
+    private fun registerScreenReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                appContext.registerReceiver(screenReceiver, filter)
+            }
+        } catch (t: Throwable) {
+            Log.w(App.TAG, "registerScreenReceiver failed", t)
+        }
+    }
+
+    private fun registerPhoneStateListener() {
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_PHONE_STATE)
+            != PackageManager.PERMISSION_GRANTED
+        ) return
+        try {
+            val tm = appContext.getSystemService(TelephonyManager::class.java)
+            tm?.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
+        } catch (t: Throwable) {
+            Log.w(App.TAG, "listen phone state failed", t)
+        }
+    }
+
+    fun refreshPhonePermissionRegistration() {
+        mainHandler.post { registerPhoneStateListener() }
+    }
+
+    private fun isScreenInteractive(): Boolean {
+        val pm = appContext.getSystemService(PowerManager::class.java)
+        return pm?.isInteractive != false
+    }
+
+    private fun shouldRedactNow(): Boolean {
+        if (!prefs.privacyRedactEnabled) return false
+        val km = appContext.getSystemService(KeyguardManager::class.java) ?: return false
+        return try { km.isKeyguardLocked } catch (_: Throwable) { false }
+    }
+
+    private fun refreshPrivacyState() {
+        overlayController.redactForDisplay = shouldRedactNow()
+    }
+
+    private fun onScreenOn() {
+        if (foregroundPreviewActive || overlayController.isShowing() || labStreaming) {
+            startImuAndFusionLoop()
+        }
+        ShizukuManager.refreshStatus()
+        ShizukuManager.notifyScreenInteractive(true)
+        refreshPrivacyState()
+        val next = stack.nextDisplaySession()
+        if (next != null && !overlayController.isShowing() && notificationListenerConnected && !next.collapsedBySwipe) {
+            showRealSession(next, isNewArrival = false)
+        }
+    }
+
+    private fun onScreenOff() {
+        if (foregroundPreviewActive) stopImuSamplerNow()
+        touchStreamRunningCache = false
+        ShizukuManager.notifyScreenInteractive(false)
+        refreshPrivacyState()
+    }
+
+    private fun onShizukuStateChanged(state: ShizukuManager.ConnectionState) {
+        if (state != ShizukuManager.ConnectionState.CONNECTED) {
+            touchStreamRunningCache = false
+            latestTouchData = null
+        } else if (isScreenInteractive()) {
+            touchStreamRunningCache = true
+            ShizukuManager.notifyScreenInteractive(true)
+            lastTouchHealthCheckMs = 0L
+        }
+    }
+
+    // ==================== 通知监听与双向同步 ====================
+
+    fun onNotificationListenerConnected(service: IncomingNotificationListenerService) {
+        mainHandler.post {
+            notificationListenerConnected = true
+            try {
+                val active = service.activeNotifications ?: emptyArray()
+                for (sbn in active) {
+                    handlePostedStatusBarNotification(sbn)
+                }
+            } catch (_: Throwable) {
+            }
+            OverlayEventBus.post("通知监听服务已连接 · 真实来电联动已就绪")
+        }
+    }
+
+    fun onNotificationListenerDisconnected() {
+        mainHandler.post { notificationListenerConnected = false }
+    }
+
+    fun onNotificationListenerDestroyed(service: IncomingNotificationListenerService) {
+        mainHandler.post { notificationListenerConnected = false }
+    }
+
+    fun onNotificationPosted(sbn: StatusBarNotification) {
+        mainHandler.post {
+            if (!initialized) return@post
+            handlePostedStatusBarNotification(sbn)
+        }
+    }
+
+    private fun handlePostedStatusBarNotification(sbn: StatusBarNotification) {
+        val n = sbn.notification ?: return
+
+        // 若原会话已是侧边接听/挂断执行后由应用自己更新的非响铃状态，则同步收起响铃胶囊并启动贴耳监听（修复 VoIP 二次面板与残留胶囊）
+        if (parser.isOngoingInCallOnly(n, sbn.packageName)) {
+            ongoingCallNotifMap[sbn.key] = System.currentTimeMillis()
+            val title = n.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()
+            if (!title.isNullOrBlank()) lastKnownCallerTitle = title
+            startProximityIfNeeded()
+            val removed = stack.removeByNotificationKey(sbn.key)
+            if (removed != null) {
+                val displayed = overlayController.currentDisplayedSession()
+                if (displayed != null && (displayed.notificationKey == sbn.key || displayed.sessionId == removed.sessionId)) {
+                    if (pendingActionSessionId == removed.sessionId) {
+                        pendingActionJob?.cancel()
+                        pendingActionSessionId = null
+                    }
+                    advanceOrDismissAfterSessionEnd("通话已接通，响铃胶囊已收起")
+                }
+            }
+            return
+        }
+
+        if (!parser.isIncomingRingingNotification(sbn)) return
+        val parsed = parser.parseIncomingSession(sbn, prefs.defaultSide) ?: return
+        lastKnownCallerTitle = parsed.title
+
+        val immediate = ContactEnricher.enrich(parsed) { enriched ->
+            mainHandler.post { onContactEnriched(enriched) }
+        }
+        val sessionToShow = immediate ?: parsed
+
+        val existing = stack.findByNotificationKey(sbn.key)
+        if (existing != null) {
+            val merged = sessionToShow.copy(
+                side = existing.side,
+                timestampMs = existing.timestampMs,
+                collapsedBySwipe = existing.collapsedBySwipe
+            )
+            stack.upsert(merged)
+            if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.notificationKey == sbn.key) {
+                overlayController.updateSessionContent(merged)
+            }
+            return
+        }
+
+        handleNewRingingSession(sessionToShow)
+    }
+
+    private fun onContactEnriched(enriched: CapsuleSession) {
+        val key = enriched.notificationKey ?: return
+        val current = stack.findByNotificationKey(key) ?: return
+        val merged = enriched.copy(side = current.side, collapsedBySwipe = current.collapsedBySwipe)
+        stack.upsert(merged)
+        if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.notificationKey == key) {
+            overlayController.updateSessionContent(merged)
+        }
+    }
+
+    fun onNotificationRemoved(notificationKey: String) {
+        mainHandler.post {
+            if (!initialized) return@post
+            ongoingCallNotifMap.remove(notificationKey)
+            val removed = stack.removeByNotificationKey(notificationKey) ?: return@post
+
+            val displayed = overlayController.currentDisplayedSession()
+            val isDisplayingRemoved = displayed != null &&
+                (displayed.notificationKey == notificationKey || displayed.sessionId == removed.sessionId)
+
+            if (isDisplayingRemoved) {
+                // 若正在执行接听/挂断核验，由核验循环自己完成收尾（避免双路同时 remove/dismiss 竞争）
+                if (pendingActionSessionId == removed.sessionId) {
+                    pendingActionJob?.cancel()
+                    pendingActionSessionId = null
+                }
+                val next = stack.nextDisplaySession()
+                if (next != null) {
+                    showRealSession(next, isNewArrival = false)
+                } else {
+                    closeOverlayAndStopSensors("顶部来电横幅已消失，侧边悬浮面板已同步销毁")
+                }
+            } else {
+                checkIdleTeardown()
+            }
+        }
+    }
+
+    private fun handleNewRingingSession(session: CapsuleSession) {
+        val suppressReason = blacklistFilter.suppressionReason(session.isSimulated)
+        if (suppressReason != null) {
+            stack.upsert(session.copy(collapsedBySwipe = true))
+            OverlayEventBus.post("来电静默避让：$suppressReason（系统原横幅正常保留）")
+            return
+        }
+        showRealSession(session, isNewArrival = true)
+    }
+
+    // ==================== 传感器实验台接口 ====================
+
+    /**
+     * 首页前台预热：用户正在模拟器/测试页停留时，提前以 ~83Hz 采样 IMU，使换手姿态学习与测试按下即响应；
+     * 离开本页面（onStop）立即关闭，若来电或窗口仍活跃则继续服务通话，息屏时强制注销，坚守待机零唤醒红线。
+     */
+    fun setForegroundPreviewActive(active: Boolean) {
+        mainHandler.post {
+            foregroundPreviewActive = active
+            if (active && isScreenInteractive()) {
+                startImuAndFusionLoop()
+                if (!overlayController.isShowing()) {
+                    // 首页/测试页预览会话初始化施密特触发器（修复旧版 beginNewSession 未调用导致 committedSide 默认卡 RIGHT 且 inInitialWindow=false）
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    fusionEngine.updateTuning(currentImuTuning())
+                    fusionEngine.beginNewSession(initialSensorSuggestedSide(), currentPriorScore(), nowMs)
+                }
+            } else {
+                checkIdleTeardown(forceStopIfNoDemand = true)
+            }
+        }
+    }
+
+    /**
+     * 2 秒握姿速记：点击后前 1.5s 供用户换到目标手自然握稳，后 0.35s 高频采集快滚转角与俯仰角均值写入原型锚点。
+     */
+    fun learnCurrentGripAs(side: HandSide, onFinished: (Boolean, String) -> Unit) {
+        mainHandler.post {
+            val generation = ++learnGeneration
+            manualLearnUntilMs = android.os.SystemClock.elapsedRealtime() + 2800L
+            startImuAndFusionLoop()
+
+            mainHandler.postDelayed({
+                if (generation != learnGeneration) return@postDelayed
+                val rollSamples = ArrayList<Float>(20)
+                val pitchSamples = ArrayList<Float>(20)
+                val gyroSamples = ArrayList<Float>(20)
+                val sampler = ImuSampleCollector(rollSamples, pitchSamples, gyroSamples)
+                sampler.startCollecting {
+                    if (generation != learnGeneration) return@startCollecting
+                    if (rollSamples.size < 14) {
+                        onFinished(false, "未采集到足够的传感器数据，请确认传感器正常、握稳后重试（旧模板未被覆盖）")
+                        return@startCollecting
+                    }
+                    val meanRoll = rollSamples.average().toFloat()
+                    val meanPitch = pitchSamples.average().toFloat()
+                    val meanGyro = gyroSamples.average().toFloat()
+                    val rollSpread = (rollSamples.maxOrNull() ?: 0f) - (rollSamples.minOrNull() ?: 0f)
+                    // 速记失败绝不覆盖旧模板（v9）：晃动/漂移样本写进去只会越学越不准
+                    if (meanGyro > 0.45f || rollSpread > 0.10f) {
+                        onFinished(false, "采样时机身晃动或握姿漂移太大，已保留旧模板。请用${side.label()}自然握稳后重试")
+                        return@startCollecting
+                    }
+                    // 取前/中/后三段子均值并「整体替换」该手旧模板（防止旧错误模板残留），立即生效
+                    val n = rollSamples.size
+                    val cleanPoints = ArrayList<Pair<Float, Float>>(3)
+                    for (segIdx in 0..2) {
+                        val from = segIdx * n / 3
+                        val to = ((segIdx + 1) * n / 3).coerceAtMost(n)
+                        if (to > from) {
+                            val sr = rollSamples.subList(from, to).average().toFloat()
+                            val sp = pitchSamples.subList(from, to).average().toFloat()
+                            cleanPoints.add(sr to sp)
+                        }
+                    }
+                    if (cleanPoints.isNotEmpty()) {
+                        postureModel.replaceSamplesForHand(side, cleanPoints)
+                    }
+                    prefs.savePosturePrototypes(postureModel.toSnapshot())
+                    val nowDone = android.os.SystemClock.elapsedRealtime()
+                    // 用户刚用这只手握稳采了 1 秒：立即把当前锁定侧切到这只手并强制立刻刷新首页大字卡片与遥测，所见即所得
+                    fusionEngine.syncLockedSide(side, nowDone)
+                    manualOverrideUntilMs = nowDone + 2000L
+                    forceTelemetryRefresh = true
+                    val gyroHint = ""
+                    val nextHint = if (postureModel.isReady) "双侧模板已齐，不摸屏也能自动判左右手" else "再用另一只手点一次速记即可完成双向全自动"
+                    val msg = "已记录${side.label()}握姿模板并切至${side.label()}判定（滚转角 ${"%.1f".format(Math.toDegrees(meanRoll.toDouble()))}°）$gyroHint · $nextHint"
+                    OverlayEventBus.post(msg)
+                    onFinished(true, msg)
+                }
+            }, 1500L)
+        }
+    }
+
+    private class ImuSampleCollector(
+        private val rollOut: ArrayList<Float>,
+        private val pitchOut: ArrayList<Float>,
+        private val gyroOut: ArrayList<Float>
+    ) {
+        private val h = Handler(Looper.getMainLooper())
+        fun startCollecting(onDone: () -> Unit) {
+            tick(0, onDone)
+        }
+        private fun tick(n: Int, onDone: () -> Unit) {
+            if (n >= 20) {
+                onDone()
+                return
+            }
+            val sampler = CallRuntime.currentImuSamplerRef()
+            if (sampler != null) {
+                val est = sampler.currentEstimate()
+                if (est.sensorAgeMs <= 200L) {
+                    rollOut.add(est.rollRad)
+                    pitchOut.add(est.pitchRad)
+                    gyroOut.add(est.gyroMag)
+                }
+            }
+            h.postDelayed({ tick(n + 1, onDone) }, 50L)
+        }
+    }
+
+    private fun currentImuSamplerRef(): ImuOnDemandSampler? = imuSampler
+
+    fun posturePrototypeStatusText(): String = postureModel.describeStatus()
+
+    fun setLabStreaming(enabled: Boolean, linkedCapsule: Boolean) {
+        mainHandler.post {
+            labStreaming = enabled
+            if (enabled) {
+                startImuAndFusionLoop()
+                if (!linkedCapsule && labDemoSessionId != null) {
+                    labDemoSessionId?.let { stack.removeById(it) }
+                    labDemoSessionId = null
+                    if (overlayController.currentDisplayedSession()?.subtitle == "实验台联动") {
+                        overlayController.dismissAnimated("已关闭实验台联动胶囊")
+                    }
+                }
+                if (linkedCapsule && !overlayController.isShowing()) {
+                    val side = initialSensorSuggestedSide()
+                    val demo = CallSimulator.buildSession(SimScene.LONG_NAME, side).copy(
+                        title = "传感器实时握姿",
+                        subtitle = "实验台联动"
+                    )
+                    labDemoSessionId = demo.sessionId
+                    stack.upsert(demo)
+                    fusionEngine.updateTuning(currentImuTuning())
+                    fusionEngine.beginNewSession(side, currentPriorScore(), android.os.SystemClock.elapsedRealtime())
+                    overlayController.showSession(demo, prefs.hotYRatio(side), "传感器演示")
+                }
+            } else {
+                // 移除实验台演示会话并收起对应窗口（若当前显示的是实验台窗口）
+                labDemoSessionId?.let { demoId -> stack.removeById(demoId) }
+                labDemoSessionId = null
+                val current = overlayController.currentDisplayedSession()
+                if (current != null && current.subtitle == "实验台联动") {
+                    overlayController.dismissAnimated("实验台已关闭，联动演示胶囊已收起") {
+                        checkIdleTeardown(forceStopIfNoDemand = true)
+                    }
+                }
+                checkIdleTeardown(forceStopIfNoDemand = true)
+            }
+        }
+    }
+
+    private fun currentPriorScore(): Float {
+        val s = fusionEngine.smoothedS
+        return if (abs(s) > 0.1f) s else 0f
+    }
+
+    private fun currentImuTuning(): ImuTuning = ImuTuning(
+        imuPolaritySign = prefs.imuPolaritySign,
+        gravityRollBiasRad = prefs.gravityRollBiasRad,
+        gravityPolaritySign = prefs.gravityPolaritySign,
+        calibrationDone = prefs.calibrationDone,
+        hasGravityMidpoint = prefs.gravityMidpointLearned,
+        gravityMidpointRad = prefs.gravityMidpointRad,
+        gravityMidpointSign = prefs.gravityMidpointSign
+    )
+
+    /**
+     * 依据当前最新触控/传感器缓存给出建议初始侧（纯内存读取，绝不阻塞主线程做 Binder IPC）。
+     */
+    private fun initialSensorSuggestedSide(): HandSide {
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val (snap, ok) = bestTouchSnapshot(nowMs)
+        if (ok && snap != null && !snap.keyboardFiltered && !snap.multiFingerSuppressed) {
+            val touchAge = if (snap.evidenceTimestampMs > 0L) (nowMs - snap.evidenceTimestampMs).coerceAtLeast(0L) else Long.MAX_VALUE
+            // 1. 确认的实时掌肉接触（非环握四指）
+            if (snap.hasPalmContact && nowMs - snap.palmLastMs <= 1500L) {
+                return if (snap.palmIsLeft) HandSide.LEFT else HandSide.RIGHT
+            }
+            // 2. 当前手指正在屏上且触点 X 标定后方向明确
+            if (snap.liveTouchActive && snap.lastTouchXNorm in 0f..1f) {
+                val d = com.gripsense.caller.engine.TouchCalibrationModel.clickDirection(snap.lastTouchXNorm)
+                if (abs(d) >= 0.22f) return if (d < 0f) HandSide.LEFT else HandSide.RIGHT
+            }
+            // 3. 用户专属握姿模板（纯传感器不摸屏）
+            val estImu0 = imuSampler?.currentEstimate()
+            if (estImu0 != null && estImu0.sensorAgeMs <= 600L) {
+                val (pDir, pConf) = postureModel.estimate(estImu0.rollRad, estImu0.pitchRad, estImu0.gyroMag)
+                if (pConf >= 0.28f && abs(pDir) >= 0.22f) return if (pDir < 0f) HandSide.LEFT else HandSide.RIGHT
+            }
+            // 4. 近 3 秒内标定后的触控方向记忆
+            if (touchAge <= 3000L && snap.confidence >= 0.28f && abs(snap.directionScore) >= 0.25f) {
+                return if (snap.directionScore < 0f) HandSide.LEFT else HandSide.RIGHT
+            }
+        }
+        // 已学习左右握姿原型：当前机身静态握持姿态直接决定初始弹出侧（不摸屏幕也精准落在握持手）
+        run {
+            val estImu = imuSampler?.currentEstimate()
+            if (estImu != null && estImu.sensorAgeMs <= 600L) {
+                val (pDir, pConf) = postureModel.estimate(estImu.rollRad, estImu.pitchRad, estImu.gyroMag)
+                if (pConf >= 0.28f && abs(pDir) >= 0.22f) {
+                    return if (pDir < 0f) HandSide.LEFT else HandSide.RIGHT
+                }
+            }
+        }
+        if (abs(fusionEngine.smoothedS) > 0.22f) {
+            return if (fusionEngine.smoothedS < 0f) HandSide.LEFT else HandSide.RIGHT
+        }
+        return prefs.defaultSide
+    }
+
+    /**
+     * 最优触控快照来源：
+     * - 近 3.5s 内用户在本 App 界面触摸 → 使用 Android 框架精确坐标喂入的本地提取器结果（100% 左右准确，不依赖 Shizuku 量程）；
+     * - 其他场景（其他 App / 桌面 / 锁屏）→ 使用 Shizuku 触控流快照（已叠加自动标定的坐标变换）。
+     */
+    private fun bestTouchSnapshot(nowMs: Long): Pair<TouchFeatureData?, Boolean> {
+        if (nowMs - lastLocalUiTouchMs <= 3500L && lastLocalUiTouchMs > 0L) {
+            val local = localUiTouchExtractor.getFeatureData(nowMs)
+            if (local.confidence > 0.05f || local.liveTouchActive) {
+                return Pair(local, true)
+            }
+        }
+        val remote = latestTouchData
+        val remoteOk = ShizukuManager.isReady() && (touchStreamRunningCache || remote != null)
+        return Pair(remote, remoteOk)
+    }
+
+    /**
+     * 主进程接收 Android 框架精确触点事件（由 MainActivity.dispatchTouchEvent 调用）：
+     * 1. 喂入本地提取器，作为本 App 内的精确左右手输入；
+     * 2. 与 Shizuku 原始触控流做时间配对，自动计算坐标缩放/对调/反相校正变换并下发到 UserService。
+     */
+    private val activeUiPointers = LinkedHashMap<Int, Int>() // pointerId -> assignedSlot
+
+    fun onUiMotionTouch(context: Context, ev: MotionEvent, uiKeyboardVisible: Boolean = false) {
+        localUiKeyboardVisible = uiKeyboardVisible
+        localUiTouchExtractor.setKeyboardVisible(uiKeyboardVisible, android.os.SystemClock.elapsedRealtime())
+        val size = ScreenMetricsUtil.screenSize(context)
+        if (size.x <= 0 || size.y <= 0) return
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val framePts = ArrayList<com.gripsense.caller.engine.RawTouchPoint>(4)
+
+        synchronized(activeUiPointers) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    activeUiPointers.clear()
+                    activeUiPointers[ev.getPointerId(0)] = 0
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    val pid = ev.getPointerId(ev.actionIndex)
+                    val usedSlots = activeUiPointers.values.toSet()
+                    var slot = 0
+                    while (slot in usedSlots && slot < 16) slot++
+                    activeUiPointers[pid] = slot
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    val pidUp = ev.getPointerId(ev.actionIndex)
+                    activeUiPointers.remove(pidUp)
+                }
+            }
+
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                    for (i in 0 until ev.pointerCount) {
+                        val pid = ev.getPointerId(i)
+                        if (ev.actionMasked == MotionEvent.ACTION_POINTER_UP && pid == ev.getPointerId(ev.actionIndex)) continue
+                        val slot = activeUiPointers[pid] ?: run {
+                            val s = i.coerceAtMost(15)
+                            activeUiPointers[pid] = s
+                            s
+                        }
+                        // ev.rawX/rawY 对应 pointer 0 的屏幕坐标，加上各指相对 pointer 0 的偏移得到每指屏幕坐标
+                        val offX = ev.rawX - ev.getX(0)
+                        val offY = ev.rawY - ev.getY(0)
+                        val sx = ((ev.getX(i) + offX) / size.x.toFloat()).coerceIn(0f, 1f)
+                        val sy = ((ev.getY(i) + offY) / size.y.toFloat()).coerceIn(0f, 1f)
+                        val sz = ev.getSize(i)
+                        val major = if (sz > 0.001f) (sz * 350f).toInt().coerceIn(4, 80) else 10
+                        framePts.add(com.gripsense.caller.engine.RawTouchPoint(slot, pid + 1, sx, sy, major, 0))
+                        if (i == 0) {
+                            lastUiTouchXNorm = sx
+                            lastUiTouchYNorm = sy
+                        }
+                    }
+                    lastLocalUiTouchMs = nowMs
+                    localUiTouchExtractor.onTouchFrame(framePts, nowMs)
+
+                    // 只在非键盘、单指触点做自动坐标标定配对，避免多指/键盘触点错配出翻转矩阵
+                    if (!uiKeyboardVisible && ev.pointerCount == 1 && framePts.isNotEmpty()) {
+                        val p0 = framePts[0]
+                        val shouldSample = ev.actionMasked == MotionEvent.ACTION_DOWN || (nowMs - lastUiCalSampleMs >= 400L)
+                        if (shouldSample && p0.yNorm in 0.06f..0.95f) {
+                            lastUiCalSampleMs = nowMs
+                            val est = touchCalibrator.addUiTouch(p0.xNorm, p0.yNorm, nowMs)
+                            applyCalibratedTransformIfChanged(est)
+                        }
+                    }
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activeUiPointers.clear()
+                    localUiTouchExtractor.onTouchFrame(emptyList(), nowMs)
+                }
+            }
+        }
+    }
+
+    private fun applyCalibratedTransformIfChanged(newT: TouchTransform?) {
+        if (newT == null || newT.keyString() == appliedTouchTransform.keyString()) return
+        appliedTouchTransform = newT
+        prefs.touchTransformText = newT.serialize()
+        ShizukuManager.applyTouchTransform(newT)
+        val modeDesc = when {
+            newT.swapAxes -> "XY 轴对调"
+            newT.invertX || newT.invertY -> "坐标轴反相"
+            abs(newT.scaleX - 1f) > 0.03f || abs(newT.offsetX) > 0.03f -> "线性量程缩放/偏移"
+            else -> "精细校准"
+        }
+        OverlayEventBus.post("已用 ${touchCalibrator.currentPairCount()} 组配对触点自动校正原始坐标（$modeDesc），其他 App 内触控映射同步生效")
+    }
+
+    /**
+     * 跟手测试板点按：立即用当前指尖精确位置（侧 + 高度）弹出胶囊并启动实时融合。
+     */
+    fun triggerDemoAtCurrentUiTouch(scene: SimScene = SimScene.LONG_NAME) {
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val (snap, _) = bestTouchSnapshot(nowMs)
+        val side = if (snap != null && snap.lastTouchXNorm in 0f..1f) {
+            if (snap.lastTouchXNorm < 0.5f) HandSide.LEFT else HandSide.RIGHT
+        } else prefs.defaultSide
+        val yRatio = when {
+            snap != null && snap.thumbLiveYNorm in 0.08f..0.95f -> snap.thumbLiveYNorm
+            snap != null && snap.lastTouchYNorm in 0.08f..0.95f -> snap.lastTouchYNorm
+            else -> prefs.hotYRatio(side)
+        }
+        val session = CallSimulator.buildSession(scene, side)
+        showRealSession(session, isNewArrival = true, explicitInitialRatio = yRatio)
+        OverlayEventBus.post("指尖位置直出：${side.label()} · 高度 ${(yRatio * 100).roundToInt()}%（按住左右滑动可实时切边）")
+    }
+
+    fun resetTouchAndGravityCalibration() {
+        appliedTouchTransform = TouchTransform()
+        prefs.touchTransformText = null
+        ShizukuManager.applyTouchTransform(appliedTouchTransform)
+        touchCalibrator.reset()
+        prefs.clearGravityMidpoint()
+        prefs.gravityRollBiasRad = 0f
+        prefs.gravityPolaritySign = 1f
+        prefs.imuPolaritySign = 1f
+        postureModel.clear()
+        prefs.clearPosturePrototypes()
+        fusionEngine.updateTuning(currentImuTuning())
+        fusionEngine.resetMidpointLearningProgress()
+        OverlayEventBus.post("已重置坐标校正、重力中点与左右握姿原型模板，重新自适应标定")
+    }
+
+    fun touchDiagnosticsSummary(): String {
+        val uiX = if (lastUiTouchXNorm >= 0f) "%.2f".format(lastUiTouchXNorm) else "--"
+        val rawX = latestTouchData?.let { if (it.rawXNorm >= 0f) "%.2f".format(it.rawXNorm) else "--" } ?: "--"
+        val corrX = latestTouchData?.let { if (it.lastTouchXNorm >= 0f) "%.2f".format(it.lastTouchXNorm) else "--" } ?: "--"
+        val t = appliedTouchTransform
+        val tState = if (t.isIdentity) "恒等" else "scale=%.2f/off=%.2f/swap=%s".format(t.scaleX, t.offsetX, t.swapAxes)
+        val gravState = if (prefs.gravityMidpointLearned) "已学习中点" else "未学习中点(限幅防漂)"
+        return "触点X：框架=$uiX · 原始=$rawX → 校正后=$corrX\n映射：$tState · 握姿原型：${postureModel.describeStatus()}\n${com.gripsense.caller.engine.BundledHandModelRegistry.statusSummary}"
+    }
+
+    // ==================== 弹出与定位 ====================
+
+    fun showSimulatedScene(scene: SimScene, explicitSide: HandSide?) {
+        startImuAndFusionLoop()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val (bestSnap, bestOk) = bestTouchSnapshot(nowMs)
+        val fingerPreferredSide: HandSide? = if (prefs.followFingerInDemo && bestOk && bestSnap != null &&
+            bestSnap.lastTouchXNorm in 0f..1f && nowMs - bestSnap.lastTouchElapsedMs <= 3500L
+        ) {
+            if (bestSnap.lastTouchXNorm < 0.5f) HandSide.LEFT else HandSide.RIGHT
+        } else null
+
+        if (scene == SimScene.EAR_PICKUP_PANEL) {
+            ensureForegroundKeepAliveService()
+            val side = explicitSide ?: fingerPreferredSide ?: initialSensorSuggestedSide()
+            val s = CallSimulator.buildSession(SimScene.EAR_PICKUP_PANEL, side)
+            stack.upsert(s)
+            fusionEngine.updateTuning(currentImuTuning())
+            fusionEngine.beginNewSession(side, currentPriorScore(), nowMs)
+            val yEst = YAxisEstimator.estimate(
+                side, if (bestOk) bestSnap else null, nowMs,
+                prefs.hotYRatio(HandSide.LEFT), prefs.hotYRatio(HandSide.RIGHT),
+                ScreenMetricsUtil.screenSize(appContext).y,
+                ScreenMetricsUtil.dp(appContext, prefs.palmYOffsetDp.toFloat())
+            )
+            overlayController.showSession(s, yEst.first, yEst.second)
+            OverlayEventBus.post("模拟二次面板已弹出 · 传感器实时融合运行中 · ${side.label()}（${yEst.second}）")
+            return
+        }
+
+        val side = explicitSide ?: fingerPreferredSide ?: initialSensorSuggestedSide()
+        val session = CallSimulator.buildSession(scene, side)
+        val explicitRatio: Float? = if (prefs.followFingerInDemo && bestOk && bestSnap != null &&
+            bestSnap.lastTouchYNorm in 0.15f..0.94f &&
+            nowMs - bestSnap.lastTouchElapsedMs <= 3500L
+        ) bestSnap.lastTouchYNorm else null
+        showRealSession(session, isNewArrival = true, explicitInitialRatio = explicitRatio)
+    }
+
+    private fun showRealSession(session: CapsuleSession, isNewArrival: Boolean, explicitInitialRatio: Float? = null) {
+        ensureForegroundKeepAliveService()
+        // 先启动 IMU 再定初始侧（v9）：旧版待机来电时 sampler 为 null，姿态模板根本用不上；
+        // 同时清掉可能残留的按压锁/本地键盘标志，避免新会话一开始就被冻结。
+        if (isNewArrival) {
+            pressLocked = false
+            clearLocalUiState()
+        }
+        startImuAndFusionLoop()
+
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val (snapshot, touchStreamOk) = bestTouchSnapshot(nowMs)
+
+        // 初始左右侧：近 4 秒真实触点/掌肉位置优先（手在哪里弹哪里），否则取触控方向与 IMU 融合先验
+        val initialSide: HandSide = when {
+            !session.isSimulated -> initialSensorSuggestedSide()
+            session.isSimulated && overlayController.isShowing() && !isNewArrival -> {
+                overlayController.currentSide()
+            }
+            session.isSimulated -> session.side
+            else -> initialSensorSuggestedSide()
+        }
+
+        val screenH = ScreenMetricsUtil.screenSize(appContext).y
+        val palmOffsetPx = ScreenMetricsUtil.dp(appContext, prefs.palmYOffsetDp.toFloat())
+
+        val currentGate = run {
+            val est = imuSampler?.currentEstimate() ?: com.gripsense.caller.engine.ImuEstimate()
+            val landscape = appContext.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            gateEvaluator.evaluate(est.gx, est.gy, est.gz, est.gyroMag, landscape, false)
+        }
+        val yPair: Pair<Float, String> = YAxisEstimator.estimate(
+            side = initialSide,
+            snapshot = if (touchStreamOk) snapshot else null,
+            nowElapsedMs = nowMs,
+            leftHotRatio = prefs.hotYRatio(HandSide.LEFT),
+            rightHotRatio = prefs.hotYRatio(HandSide.RIGHT),
+            screenHeightPx = screenH,
+            palmOffsetPx = palmOffsetPx,
+            explicitTouchRatio = explicitInitialRatio,
+            allowRecentTouchPriority = true,
+            lyingOffsetRatio = currentGate.lyingOffsetRatio
+        )
+
+        val positioned = session.copy(
+            side = initialSide,
+            collapsedBySwipe = false,
+            timestampMs = if (isNewArrival) System.currentTimeMillis() else session.timestampMs
+        )
+        stack.upsert(positioned)
+        overlayController.redactForDisplay = shouldRedactNow()
+
+        if (isNewArrival || !overlayController.isShowing() || overlayController.currentDisplayedSession()?.sessionId != positioned.sessionId) {
+            fusionEngine.updateTuning(currentImuTuning())
+            fusionEngine.beginNewSession(
+                initialSide,
+                if (snapshot != null && touchStreamOk && !snapshot.keyboardFiltered && !snapshot.multiFingerSuppressed &&
+                    snapshot.confidence >= 0.20f && snapshot.evidenceTimestampMs > 0L &&
+                    (nowMs - snapshot.evidenceTimestampMs) < 3000L
+                ) snapshot.directionScore else 0f,
+                nowMs
+            )
+        }
+
+        overlayController.showSession(positioned, yPair.first, yPair.second)
+        startProximityIfNeeded()
+
+        OverlayEventBus.post(
+            "弹出「${positioned.title}」· ${positioned.side.label()} · 接听圆心高度 ${(yPair.first * 100).roundToInt()}%（${yPair.second}）· 传感器判定运行中"
+        )
+    }
+
+    // ==================== 动作与状态核验闭环（核心） ====================
+
+    override fun onPrimaryAction(session: CapsuleSession) {
+        if (session.isSecondaryInCall) {
+            handleSecondaryPrimaryToggle(session)
+            return
+        }
+
+        if (session.isSimulated) {
+            HapticUtil.acceptCrisp(appContext)
+            prefs.learnYRatio(session.side, overlayController.currentTargetYRatio())
+            stack.removeById(session.sessionId)
+            advanceOrDismissAfterSessionEnd("已模拟接听「${session.title}」（清脆短震）")
+            return
+        }
+
+        if (pendingActionSessionId != null) {
+            OverlayEventBus.post("上一动作正在核验结果，请稍候（防重复指令）")
+            return
+        }
+
+        prefs.learnYRatio(session.side, overlayController.currentTargetYRatio())
+        pendingActionSessionId = session.sessionId
+        pendingActionJob = scope.launch {
+            runVerifiedActionLoop(session, isAnswer = true)
+        }
+    }
+
+    override fun onSecondaryAction(session: CapsuleSession) {
+        if (session.isSimulated) {
+            HapticUtil.declineDouble(appContext)
+            prefs.learnYRatio(session.side, overlayController.currentTargetYRatio())
+            stack.removeById(session.sessionId)
+            advanceOrDismissAfterSessionEnd("已模拟挂断「${session.title}」（微沉双震）")
+            return
+        }
+
+        if (pendingActionSessionId != null) {
+            OverlayEventBus.post("上一动作正在核验结果，请稍候（防重复指令）")
+            return
+        }
+
+        prefs.learnYRatio(session.side, overlayController.currentTargetYRatio())
+        pendingActionSessionId = session.sessionId
+        pendingActionJob = scope.launch {
+            runVerifiedActionLoop(session, isAnswer = false)
+        }
+    }
+
+    /**
+     * 分轨执行 + 延时状态核验 + 失败自动升级下一轨。
+     */
+    private suspend fun runVerifiedActionLoop(session: CapsuleSession, isAnswer: Boolean) {
+        val label = if (isAnswer) "接听" else "挂断"
+        val maxSteps = actionExecutor.maxSteps(session, isAnswer)
+        val triedChannels = ArrayList<String>()
+
+        for (step in 0 until maxSteps) {
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
+
+            // 发送前先检查是否已达成（例如用户已在顶部横幅手动接听/挂断）
+            val preState = verifyDesiredCallState(session, isAnswer)
+            if (preState == VerifyState.REACHED) {
+                finishVerifiedAction(session, isAnswer, "电话已处于${label}后状态")
+                return
+            }
+
+            val attempt = withContext(Dispatchers.IO) { actionExecutor.executeStep(session, isAnswer, step) }
+            OverlayEventBus.post("正在$label：尝试「${attempt.channelLabel}」...")
+
+            if (attempt.dispatched) {
+                triedChannels.add(attempt.channelLabel)
+                // 最多等待约 2.1s 观察真实状态变化（每 700ms 查一次）
+                repeat(3) {
+                    delay(700L)
+                    if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
+                    val st = verifyDesiredCallState(session, isAnswer)
+                    if (st == VerifyState.REACHED) {
+                        finishVerifiedAction(session, isAnswer, "已通过「${attempt.channelLabel}」完成$label")
+                        return
+                    }
+                }
+                // 若通道已投递但无法核验（例如缺少电话权限且通知监听又断开），对投递成功的 PendingIntent 记为待确认成功处理：
+                if (stUnverifiableButDispatched(isAnswer, session)) {
+                    finishVerifiedAction(session, isAnswer, "已向「${attempt.channelLabel}」发送$label 指令（未获状态回执，请留意系统提示）")
+                    return
+                }
+            }
+        }
+
+        // 所有通道均未确认生效：绝不收起面板，保留给用户重试或下拉系统横幅，并给出明确诊断
+        pendingActionSessionId = null
+        HapticUtil.declineDouble(appContext)
+        val hint = buildFailureDiagnostic(session, isAnswer)
+        OverlayEventBus.post("【${label}未生效】侧边面板已保留。$hint")
+    }
+
+    private enum class VerifyState { REACHED, NOT_REACHED, UNVERIFIABLE }
+
+    private fun readCallStateSafe(): Int {
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_PHONE_STATE)
+            != PackageManager.PERMISSION_GRANTED
+        ) return -1
+        return try {
+            appContext.getSystemService(TelephonyManager::class.java)?.callState ?: -1
+        } catch (_: Throwable) {
+            -1
+        }
+    }
+
+    private fun isNotificationStillRinging(session: CapsuleSession): Boolean? {
+        if (!notificationListenerConnected) return null
+        val key = session.notificationKey ?: return null
+        return try {
+            val listener = IncomingNotificationListenerHolder.activeInstance ?: return null
+            val list = listener.activeNotifications ?: return null
+            val match = list.firstOrNull { it.key == key } ?: return false // 原通知已消失
+            parser.isIncomingRingingNotification(match)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun verifyDesiredCallState(session: CapsuleSession, isAnswer: Boolean): VerifyState {
+        val cs = readCallStateSafe()
+        if (session.isCarrierCall && cs != -1) {
+            if (isAnswer && cs == TelephonyManager.CALL_STATE_OFFHOOK) return VerifyState.REACHED
+            if (!isAnswer && cs == TelephonyManager.CALL_STATE_IDLE) return VerifyState.REACHED
+            // 运营商电话状态已知且未达目标：再看通知
+        }
+
+        val stillRinging = isNotificationStillRinging(session)
+        if (stillRinging != null) {
+            if (!stillRinging) {
+                // 原响铃通知消失：接听成功或对方挂断/自己拒接成功；若电话 IDLE 且是挂断动作也确认
+                if (!isAnswer || cs == TelephonyManager.CALL_STATE_OFFHOOK || !session.isCarrierCall) {
+                    return VerifyState.REACHED
+                }
+                if (isAnswer && cs != -1 && cs != TelephonyManager.CALL_STATE_RINGING) return VerifyState.REACHED
+            }
+            // 响铃通知仍存在
+            if (cs == TelephonyManager.CALL_STATE_IDLE && !isAnswer && session.isCarrierCall) {
+                // 电话已 IDLE（挂断生效）只是横幅还没撤：判定挂断已生效
+                return VerifyState.REACHED
+            }
+            return VerifyState.NOT_REACHED
+        }
+
+        // 无法查询通知存活
+        return if (cs == -1) VerifyState.UNVERIFIABLE else VerifyState.NOT_REACHED
+    }
+
+    private fun stUnverifiableButDispatched(isAnswer: Boolean, session: CapsuleSession): Boolean {
+        // 若系统状态与通知监听均不可读，只有在通知监听完全断开时才按“已发送指令”收尾，避免误判
+        return notificationListenerConnected.not()
+    }
+
+    private fun finishVerifiedAction(session: CapsuleSession, isAnswer: Boolean, message: String) {
+        pendingActionSessionId = null
+        if (!isAnswer) actionExecutor.restoreMutedRingIfNeeded()
+        stack.removeById(session.sessionId)
+        OverlayEventBus.post(message)
+        advanceOrDismissAfterSessionEnd(null)
+    }
+
+    private fun buildFailureDiagnostic(session: CapsuleSession, isAnswer: Boolean): String {
+        val hasPhonePerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
+        val shizukuReady = ShizukuManager.isReady()
+        return buildString {
+            append("已尝试全部可用通道均未确认生效。")
+            if (!hasPhonePerm) append("原因：未授予「接听电话/电话」权限；")
+            if (!shizukuReady) append("建议：授予电话权限或连接 Shizuku 后点「一键静默授权」以启用 Shell 兜底挂断/接听；")
+            append("顶部系统原生来电横幅未受影响，可下拉手动${if (isAnswer) "接听" else "挂断"}。")
+        }
+    }
+
+    /** 测试通知原生按钮被点击回调（横幅撤销后由 NLS onNotificationRemoved 驱动同步销毁） */
+    fun onTestBannerNativeAction(isAnswer: Boolean) {
+        mainHandler.post {
+            OverlayEventBus.post("测试横幅「${if (isAnswer) "接听" else "挂断"}」动作已执行（通知原生 Action），横幅已撤销并触发侧边同步销毁")
+        }
+    }
+
+    private fun handleSecondaryPrimaryToggle(session: CapsuleSession) {
+        if (session.isSimulated) {
+            secondaryTogglePreviewState = !secondaryTogglePreviewState
+            refreshSecondaryButtonVisual()
+            HapticUtil.touchTick(appContext)
+            OverlayEventBus.post(
+                "二次面板预览：${if (isBluetoothMicMutePreferred()) "麦克风静音键" else "免提键"}切换为 $secondaryTogglePreviewState（真实通话将真实切换音频路由）"
+            )
+            return
+        }
+
+        if (isBluetoothMicMutePreferred()) {
+            val (ok, muted) = actionExecutor.toggleMicrophoneMute()
+            secondaryTogglePreviewState = muted
+            refreshSecondaryButtonVisual()
+            OverlayEventBus.post(if (ok) "蓝牙麦克风静音：${if (muted) "已静音" else "已取消静音"}" else "麦克风静音切换被系统拒绝")
+        } else {
+            val target = !audioRouteHelper.isSpeakerOn()
+            val ok = actionExecutor.setSpeakerOn(target)
+            secondaryTogglePreviewState = target
+            refreshSecondaryButtonVisual()
+            OverlayEventBus.post(if (ok) "扬声器已${if (target) "开启（免提）" else "关闭（听筒）"}" else "扬声器切换失败")
+        }
+    }
+
+    private fun refreshSecondaryButtonVisual() {
+        overlayController.setSecondaryToggleState(secondaryTogglePreviewState)
+    }
+
+    override fun onOutsideSwipeSilence(session: CapsuleSession) {
+        val msg = actionExecutor.executeOutsideSwipeSilence(session)
+        if (!session.isSimulated) {
+            stack.markCollapsedBySwipe(session.sessionId)
+        } else {
+            stack.removeById(session.sessionId)
+        }
+        overlayController.dismissAnimated(msg) {
+            stopImuSamplerIfNoDemand()
+            val stillRinging = stack.activeSessions().any { it.collapsedBySwipe && !it.isSecondaryInCall }
+            if (stillRinging) {
+                overlayController.showEdgeHandle(session.side)
+            }
+            checkIdleTeardown()
+        }
+    }
+
+    override fun onEdgeHandleRestoreClicked() {
+        val collapsed = stack.activeSessions().firstOrNull { it.collapsedBySwipe } ?: return
+        stack.markExpanded(collapsed.sessionId)
+        showRealSession(collapsed, isNewArrival = false)
+    }
+
+    override fun onDragYLearned(side: HandSide, ratio: Float) {
+        prefs.learnYRatio(side, ratio)
+        val learned = (prefs.hotYRatio(side) * 100f).roundToInt()
+        OverlayEventBus.post("高度微调已自学习：${side.label()}偏好热区更新为 $learned%（0.15 权重）")
+    }
+
+    override fun onPressLockChanged(locked: Boolean) {
+        pressLocked = locked
+    }
+
+    override fun isBluetoothMicMutePreferred(): Boolean {
+        return prefs.bluetoothMicMuteMode && audioRouteHelper.hasBluetoothCallDevice()
+    }
+
+    fun shouldUseBluetoothMicMute(): Boolean = prefs.bluetoothMicMuteMode
+
+    private fun advanceOrDismissAfterSessionEnd(message: String?) {
+        overlayController.hideEdgeHandle()
+        val next = stack.nextDisplaySession()
+        if (next != null) {
+            showRealSession(next, isNewArrival = false)
+        } else {
+            closeOverlayAndStopSensors(message)
+        }
+    }
+
+    private fun closeOverlayAndStopSensors(message: String?) {
+        overlayController.hideEdgeHandle()
+        overlayController.dismissAnimated(message) {
+            checkIdleTeardown(forceStopIfNoDemand = true)
+        }
+    }
+
+    // ==================== 电话状态与贴耳拿离 ====================
+
+    private fun handlePhoneStateChanged(state: Int) {
+        phoneState = state
+        when (state) {
+            TelephonyManager.CALL_STATE_IDLE -> {
+                pendingActionJob?.cancel()
+                pendingActionSessionId = null
+                actionExecutor.restoreMutedRingIfNeeded()
+                for (s in stack.activeSessions()) {
+                    if (!s.isSimulated) stack.removeById(s.sessionId)
+                }
+                stopProximityIfIdle()
+                val cur = overlayController.currentDisplayedSession()
+                if (cur != null && !cur.isSimulated) {
+                    closeOverlayAndStopSensors("通话已结束，收起侧边面板并注销 IMU")
+                } else {
+                    checkIdleTeardown()
+                }
+            }
+
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                val cur = overlayController.currentDisplayedSession()
+                if (cur != null && !cur.isSimulated && !cur.isSecondaryInCall && cur.isCarrierCall) {
+                    pendingActionJob?.cancel()
+                    pendingActionSessionId = null
+                    stack.activeSessions().filter { !it.isSimulated && it.isCarrierCall }.forEach {
+                        stack.removeById(it.sessionId)
+                    }
+                    if (stack.nextDisplaySession() == null) {
+                        closeOverlayAndStopSensors("通话已接通，响铃代理收起；拿离手机时可触发二次面板")
+                    }
+                }
+            }
+
+            TelephonyManager.CALL_STATE_RINGING -> startProximityIfNeeded()
+        }
+    }
+
+    private fun isInActiveCall(): Boolean {
+        val now = System.currentTimeMillis()
+        synchronized(ongoingCallNotifMap) {
+            val it = ongoingCallNotifMap.entries.iterator()
+            while (it.hasNext()) if (now - it.next().value > 2 * 3600_000L) it.remove()
+        }
+        return phoneState == TelephonyManager.CALL_STATE_OFFHOOK ||
+            synchronized(ongoingCallNotifMap) { ongoingCallNotifMap.isNotEmpty() }
+    }
+
+    private fun startProximityIfNeeded() {
+        val mon = proximityMonitorHolder[0] ?: ProximitySensorMonitor(appContext, object : ProximitySensorMonitor.Callback {
+            override fun onNearChanged(isNear: Boolean, screenInteractive: Boolean) = Unit
+
+            override fun onNearToFar(screenInteractive: Boolean) {
+                mainHandler.post { onProximityNearToFar(screenInteractive) }
+            }
+        }).also { proximityMonitorHolder[0] = it }
+
+        if (phoneState == TelephonyManager.CALL_STATE_RINGING || isInActiveCall()) {
+            mon.start()
+        }
+    }
+
+    private fun stopProximityIfIdle() {
+        if (phoneState == TelephonyManager.CALL_STATE_IDLE && !isInActiveCall()) {
+            proximityMonitorHolder[0]?.stop()
+        }
+    }
+
+    private fun onProximityNearToFar(screenInteractive: Boolean) {
+        imuSampler?.openDynamicWindow(1200L)
+        val showingRinging = overlayController.isShowing() &&
+            overlayController.currentDisplayedSession()?.isSecondaryInCall == false
+        if (isInActiveCall() && screenInteractive && !showingRinging) {
+            ensureForegroundKeepAliveService()
+            val side = initialSensorSuggestedSide()
+            val s = CapsuleSession(
+                sessionId = "incall_secondary_${System.currentTimeMillis()}",
+                sourceLabel = "通话",
+                title = lastKnownCallerTitle.ifBlank { "通话中" },
+                subtitle = if (audioRouteHelper.hasBluetoothCallDevice()) "蓝牙通话中" else "通话中",
+                isSecondaryInCall = true,
+                isSimulated = false,
+                side = side,
+                isCarrierCall = phoneState == TelephonyManager.CALL_STATE_OFFHOOK
+            )
+            stack.upsert(s)
+            fusionEngine.updateTuning(currentImuTuning())
+            fusionEngine.beginNewSession(side, 0f, android.os.SystemClock.elapsedRealtime())
+            overlayController.showSession(s, prefs.hotYRatio(side), "二次面板热区")
+            startImuAndFusionLoop()
+            OverlayEventBus.post("贴耳后拿离且屏幕点亮：已拉起通话中二次面板")
+        }
+    }
+
+    // ==================== 手动控制与 UI 刷新 ====================
+
+    fun manualSwitchHand() {
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (overlayController.isShowing()) {
+            val next = overlayController.currentSide().opposite()
+            requestSwitchToSide(next, manual = true)
+        } else {
+            // 手动切边只切边、不写模板（v9）：用户点切边不等于当前持机手就是目标手，
+            // 移动途中点击还会把过渡姿势写成高可信模板，是模板越用越不准的主因之一。
+            // 教 App 认手请走校准向导或握姿速记（有平稳校验）。
+            val next = fusionEngine.committedSide().opposite()
+            prefs.defaultSide = next
+            fusionEngine.syncLockedSide(next, nowMs)
+            manualOverrideUntilMs = nowMs + 2000L
+            forceTelemetryRefresh = true
+            OverlayEventBus.post("已切至${next.label()}（2秒内保持不自动跳回；想教它认手请用校准/速记）")
+        }
+    }
+
+    fun manualDismissOverlay(reason: String) {
+        pendingActionJob?.cancel()
+        pendingActionSessionId = null
+        for (s in stack.activeSessions()) {
+            if (s.isSimulated) {
+                stack.removeById(s.sessionId)
+            } else {
+                // 真实来电手动收起时标记为 collapsedBySwipe，避免 IMU 融合循环继续空转耗电
+                stack.markCollapsedBySwipe(s.sessionId)
+            }
+        }
+        if (overlayController.isShowing()) {
+            overlayController.dismissAnimated(reason) { checkIdleTeardown(true) }
+        } else {
+            overlayController.hideEdgeHandle()
+            OverlayEventBus.post(reason)
+        }
+        refreshEdgeHandleVisibilityIfNeeded()
+        checkIdleTeardown(true)
+    }
+
+    private fun refreshEdgeHandleVisibilityIfNeeded() {
+        val stillRinging = stack.activeSessions().any { it.collapsedBySwipe && !it.isSecondaryInCall }
+        if (!stillRinging) overlayController.hideEdgeHandle()
+    }
+
+    fun refreshOverlayVisuals() {
+        overlayController.refreshVisualOptions()
+    }
+
+    fun refreshAllRuntimeSettings() {
+        if (::prefs.isInitialized) {
+            com.gripsense.caller.engine.HandModelModeRegistry.mode =
+                com.gripsense.caller.engine.HandModelMode.fromName(prefs.handModelModeName)
+        }
+        overlayController.refreshVisualOptions()
+        fusionEngine.updateTuning(currentImuTuning())
+        syncTelemetryWindowVisibility()
+    }
+
+    fun saveCalibratedPostureAnchors(leftRollRad: Float, rightRollRad: Float) {
+        saveCalibratedPostureSamples(listOf(leftRollRad to 0f), listOf(rightRollRad to 0f))
+    }
+
+    fun saveCalibratedPostureSamples(
+        leftSamples: List<Pair<Float, Float>>,
+        rightSamples: List<Pair<Float, Float>>
+    ) {
+        mainHandler.post {
+            for ((r, p) in leftSamples) postureModel.learnExplicit(HandSide.LEFT, r, p)
+            for ((r, p) in rightSamples) postureModel.learnExplicit(HandSide.RIGHT, r, p)
+            prefs.savePosturePrototypes(postureModel.toSnapshot())
+        }
+    }
+
+    /** 校准向导保存时：整体替换左右手模板（避免旧坏模板残留），写入内存与磁盘，并立即强制刷新首页显示。 */
+    fun replaceCalibratedHandSamples(
+        leftSamples: List<Pair<Float, Float>>,
+        rightSamples: List<Pair<Float, Float>>,
+        gravityMid: Triple<Float, Float, Boolean>? = null
+    ) {
+        mainHandler.post {
+            // 只替换本次非空的一侧，避免用户只重录左手时把已有右手模板清空
+            if (leftSamples.isNotEmpty()) postureModel.replaceSamplesForHand(HandSide.LEFT, leftSamples)
+            if (rightSamples.isNotEmpty()) postureModel.replaceSamplesForHand(HandSide.RIGHT, rightSamples)
+            prefs.savePosturePrototypes(postureModel.toSnapshot())
+            if (gravityMid != null && gravityMid.third) {
+                prefs.saveGravityMidpoint(gravityMid.first, gravityMid.second)
+            } else {
+                prefs.clearGravityMidpoint()
+            }
+            fusionEngine.updateTuning(currentImuTuning())
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            fusionEngine.updateTuning(currentImuTuning())
+            // 若当前已有左手握姿模板吻合，立即同步锁定显示侧，保证用户返回首页立刻看到新模型效果
+            val est = imuSampler?.currentEstimate()
+            if (est != null && est.sensorAgeMs <= 600L) {
+                val (pDir, pConf) = postureModel.estimate(est.rollRad, est.pitchRad, est.gyroMag)
+                if (pConf >= 0.22f && abs(pDir) >= 0.25f) {
+                    fusionEngine.syncLockedSide(if (pDir < 0f) HandSide.LEFT else HandSide.RIGHT, nowMs)
+                }
+            }
+            forceTelemetryRefresh = true
+        }
+    }
+
+    fun refreshCalibrationTuning() {
+        fusionEngine.updateTuning(currentImuTuning())
+        OverlayEventBus.post("个人校准参数已生效（重力极性 ${if (prefs.gravityPolaritySign > 0) "+1" else "-1"}，IMU 极性 ${if (prefs.imuPolaritySign > 0) "+1" else "-1"}）")
+    }
+
+    fun isOverlayShowingForUi(): Boolean = overlayController.isShowing()
+
+    fun isCrossWindowBlurEnabledNow(): Boolean = overlayController.isCrossWindowBlurEnabledNow()
+
+    fun refreshPrivacySettingNow() {
+        overlayController.redactForDisplay = shouldRedactNow()
+    }
+
+    fun setTelemetryEnabled(enabled: Boolean) {
+        prefs.telemetryEnabled = enabled
+        syncTelemetryWindowVisibility()
+    }
+
+    private fun syncTelemetryWindowVisibility() {
+        if (prefs.telemetryEnabled) {
+            if (!telemetryController.isShowing()) {
+                telemetryController.show("S=0.00 STANDBY · 遥测已开启")
+            }
+        } else {
+            telemetryController.hide()
+        }
+    }
+
+    // ==================== 按需 IMU 与 40Hz 融合循环 ====================
+
+    private fun startImuAndFusionLoop() {
+        val sampler = imuSampler ?: ImuOnDemandSampler(appContext, prefs, object : ImuOnDemandSampler.Callback {
+            override fun onWristFlipImpulse() {
+                mainHandler.post {
+                    ShizukuManager.resetTouchMemory(0.25f)
+                    localUiTouchExtractor.resetMemory(0.25f, android.os.SystemClock.elapsedRealtime())
+                    fusionEngine.onWristFlipReset()
+                }
+            }
+
+            override fun onPickUpAnchor(reason: String) {
+                Log.d(App.TAG, "PickUp anchor: $reason")
+            }
+        }).also { imuSampler = it }
+
+        sampler.start()
+        startProximityIfNeeded()
+        startFusionLoop()
+    }
+
+    private fun stopImuSamplerNow() {
+        imuSampler?.stop()
+        imuSampler = null
+        fusionJob?.cancel()
+        fusionJob = null
+        if (!isInActiveCall() && phoneState == TelephonyManager.CALL_STATE_IDLE) {
+            proximityMonitorHolder[0]?.stop()
+        }
+        if (!overlayController.isShowing() && stack.activeSessions().isEmpty()) {
+            CallOverlayService.stop(appContext)
+        }
+        OverlayEventBus.postGripState(
+            LiveGripUiState(
+                side = prefs.defaultSide,
+                gripYRatio = prefs.hotYRatio(prefs.defaultSide),
+                gripZoneLabel = YAxisEstimator.gripZoneLabel(prefs.hotYRatio(prefs.defaultSide)),
+                gripSourceTag = "待机",
+                tierLabel = "待机",
+                active = false
+            )
+        )
+        if (!prefs.telemetryEnabled) {
+            OverlayEventBus.postTelemetry("STANDBY · IMU 已注销（待机零唤醒）")
+        } else {
+            telemetryController.update("STANDBY · IMU OFF")
+        }
+    }
+
+    private fun stopImuSamplerIfNoDemand() {
+        checkIdleTeardown(forceStopIfNoDemand = true)
+    }
+
+    private fun checkIdleTeardown(forceStopIfNoDemand: Boolean = false) {
+        if (!isScreenInteractive() && foregroundPreviewActive && !overlayController.isShowing() && !labStreaming) {
+            stopImuSamplerNow()
+            return
+        }
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val demand = overlayController.isShowing() || labStreaming || foregroundPreviewActive ||
+            nowMs < manualLearnUntilMs || stack.activeSessions().any { !it.collapsedBySwipe }
+        if (!demand) stopImuSamplerNow()
+        stopProximityIfIdle()
+    }
+
+    private fun startFusionLoop() {
+        if (fusionJob != null && fusionJob!!.isActive) return
+        fusionEngine.updateTuning(currentImuTuning())
+        fusionJob = scope.launch {
+            var lastTickMs = android.os.SystemClock.elapsedRealtime()
+            var lastTelemetryMs = 0L
+            var lastGripFollowMs = 0L
+            var healthQueryInFlight = false
+            var kbQueryInFlight = false
+
+            while (isActive) {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                val dtMs = (nowMs - lastTickMs).coerceIn(1L, 500L)
+                lastTickMs = nowMs
+
+                val screenOn = isScreenInteractive()
+
+                // 异步健康检查（1.5s 一次，IPC 全在 IO 线程，主线程零阻塞）
+                if (nowMs - lastTouchHealthCheckMs >= 1500L && !healthQueryInFlight) {
+                    lastTouchHealthCheckMs = nowMs
+                    if (ShizukuManager.isReady()) {
+                        healthQueryInFlight = true
+                        ShizukuManager.asyncQueryTouchMonitorHealth { running, _ ->
+                            touchStreamRunningCache = running && isScreenInteractive()
+                            if (!running && isScreenInteractive()) {
+                                ShizukuManager.notifyScreenInteractive(true)
+                            }
+                            healthQueryInFlight = false
+                        }
+                    } else {
+                        touchStreamRunningCache = false
+                    }
+                }
+
+                // 异步软键盘状态（350ms 一次，变化时异步下发给触控提取器）
+                if (nowMs - keyboardCacheRefreshMs >= 350L && !kbQueryInFlight) {
+                    keyboardCacheRefreshMs = nowMs
+                    if (ShizukuManager.isReady() && screenOn) {
+                        kbQueryInFlight = true
+                        ShizukuManager.asyncQueryKeyboardVisible { kb ->
+                            keyboardVisibleCache = kb
+                            if (kb != lastKeyboardSentState) {
+                                lastKeyboardSentState = kb
+                                ShizukuManager.setKeyboardVisibleToProbe(kb)
+                            }
+                            kbQueryInFlight = false
+                        }
+                    } else {
+                        keyboardVisibleCache = false
+                        if (lastKeyboardSentState) {
+                            lastKeyboardSentState = false
+                            ShizukuManager.setKeyboardVisibleToProbe(false)
+                        }
+                    }
+                }
+
+                val rawImuEst0 = imuSampler?.currentEstimate() ?: com.gripsense.caller.engine.ImuEstimate()
+                // 传感器停滞/未启动时弃权（v9）：旧姿势不能继续参与门控与左右判定，
+                // 否则来电中途换手时融合拿着几秒前的 roll 永远不切。此时只靠触控。
+                val imuFresh = rawImuEst0.sensorAgeMs <= 600L
+                val rawImuEst = if (imuFresh) rawImuEst0 else rawImuEst0.copy(gyroMag = 0f, linMag = 0f, imuConf = 0f)
+                val landscape = appContext.resources.configuration.orientation ==
+                    android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                val gate = if (imuFresh) {
+                    gateEvaluator.evaluate(
+                        rawImuEst.gx, rawImuEst.gy, rawImuEst.gz, rawImuEst.gyroMag, landscape, (keyboardVisibleCache || effectiveLocalKeyboardVisible(nowMs)) && screenOn
+                    )
+                } else {
+                    com.gripsense.caller.engine.GateSnapshot(
+                        status = com.gripsense.caller.engine.GateStatus.NORMAL,
+                        allowTouch = true, allowTouchSwitch = true,
+                        allowImuSwitch = false, allowStaticGravity = false,
+                        gravityWeightCap = 0f, pitchDeg = 45f, lyingOffsetRatio = 0f
+                    )
+                }
+
+                // 原型在线自学习（双侧对称窗口 + 按真实间隔限频 600ms）：
+                // 使用覆盖左右各自真实点击均值的对称窗口 highConfidenceHandLabel，不再把左手 0.437 的典型落点拒之门外
+                val localFresh = screenOn && !localUiKeyboardVisible && lastLocalUiTouchMs > 0L && nowMs - lastLocalUiTouchMs <= 3000L
+                val labelSnap = if (localFresh) localUiTouchExtractor.getFeatureData(nowMs) else latestTouchData
+                val touchEvTime = labelSnap?.evidenceTimestampMs ?: 0L
+                val touchAge = if (touchEvTime > 0L) (nowMs - touchEvTime).coerceAtLeast(0L) else Long.MAX_VALUE
+                var label: HandSide? = null
+                // 在线学习大幅收紧（v9，防模板污染）：触点位置不等于持机手。
+                // 只在「手指正在屏上 + 深区触点 + 触控方向与标签一致 + 与当前已确认侧一致
+                // + 机身平稳 + IMU 新鲜」时才强化当前侧模板，绝不凭一次跨屏点击教反手。
+                if (screenOn && imuFresh && gate.status == com.gripsense.caller.engine.GateStatus.NORMAL &&
+                    rawImuEst.gyroMag < 0.35f && rawImuEst.linMag < 0.6f &&
+                    labelSnap != null && !labelSnap.keyboardFiltered && !labelSnap.multiFingerSuppressed &&
+                    labelSnap.liveTouchActive && touchAge <= 300L &&
+                    nowMs - lastOnlineLearnMs >= 600L
+                ) {
+                    if (labelSnap.lastTouchXNorm in 0f..1f) {
+                        val candidate = com.gripsense.caller.engine.TouchCalibrationModel.highConfidenceHandLabel(labelSnap.lastTouchXNorm)
+                        val dirAgrees = candidate != null &&
+                            ((candidate.isLeft && labelSnap.directionScore <= -0.30f) ||
+                                (!candidate.isLeft && labelSnap.directionScore >= 0.30f))
+                        val palmAgrees = labelSnap.hasPalmContact.not() ||
+                            (labelSnap.palmIsLeft == candidate?.isLeft)
+                        if (candidate != null && dirAgrees && palmAgrees && candidate == fusionEngine.committedSide()) {
+                            label = candidate
+                        }
+                    }
+                }
+                if (label != null && nowMs >= manualOverrideUntilMs) {
+                    val realDtSec = if (lastOnlineLearnMs <= 0L) 0.6 else ((nowMs - lastOnlineLearnMs).coerceIn(300L, 5000L) / 1000.0)
+                    lastOnlineLearnMs = nowMs
+                    postureModel.learnOnline(label, rawImuEst.rollRad, rawImuEst.pitchRad, realDtSec)
+                    if (nowMs - lastProtoSaveMs >= 2000L) {
+                        lastProtoSaveMs = nowMs
+                        prefs.savePosturePrototypes(postureModel.toSnapshot())
+                    }
+                }
+
+                val (pDir, pConf) = if (imuFresh) {
+                    postureModel.estimate(rawImuEst.rollRad, rawImuEst.pitchRad, rawImuEst.gyroMag)
+                } else Pair(0f, 0f)
+                val imuEst = rawImuEst.copy(postureDir = pDir, postureConf = pConf)
+
+                val remoteTouchAvailable = ShizukuManager.isReady() && touchStreamRunningCache && screenOn
+                val touchAvailable: Boolean
+                val snapForFuse: TouchFeatureData?
+                if (localFresh) {
+                    touchAvailable = true
+                    snapForFuse = localUiTouchExtractor.getFeatureData(nowMs)
+                } else {
+                    touchAvailable = remoteTouchAvailable
+                    snapForFuse = if (remoteTouchAvailable) latestTouchData else null
+                }
+
+                val result = fusionEngine.fuse(
+                    snapshot = snapForFuse,
+                    imu = imuEst,
+                    gate = gate,
+                    touchStreamAvailable = touchAvailable,
+                    nowElapsedMs = nowMs,
+                    dtMs = dtMs,
+                    pressLocked = pressLocked || overlayController.isPressLocked() || nowMs < manualOverrideUntilMs
+                )
+
+                val screenH = ScreenMetricsUtil.screenSize(appContext).y
+                val palmOffsetPx = ScreenMetricsUtil.dp(appContext, prefs.palmYOffsetDp.toFloat())
+
+                // 提议-提交闭环：
+                // 1) 悬浮窗显示时：由窗口控制器做屏外绕行后提交；
+                // 2) 悬浮窗未显示（首页可视化/实验台/待机）：也必须立即提交到施密特锁，否则 committedSide 永远卡在会话初始侧（默认 RIGHT）！
+                if (screenOn && !pressLocked && !overlayController.isPressLocked()) {
+                    val proposal = result.suggestedSwitch
+                    if (overlayController.isShowing()) {
+                        if (proposal != null) {
+                            if (proposal != overlayController.currentSide()) {
+                                requestSwitchToSide(proposal, manual = false)
+                            } else {
+                                fusionEngine.commitSwitch(proposal, nowMs)
+                            }
+                        } else if (nowMs - lastGripFollowMs >= 220L && snapForFuse != null && !snapForFuse.keyboardFiltered) {
+                            val activeSideRef = overlayController.currentSide()
+                            val sideGripFresh = if (activeSideRef.isLeft) {
+                                snapForFuse.leftGripYNorm > 0f && (nowMs - snapForFuse.leftGripLastMs) <= 1200L
+                            } else {
+                                snapForFuse.rightGripYNorm > 0f && (nowMs - snapForFuse.rightGripLastMs) <= 1200L
+                            }
+                            val sameSideLive = snapForFuse.liveTouchActive && snapForFuse.lastTouchXNorm in 0f..1f &&
+                                if (activeSideRef.isLeft) snapForFuse.lastTouchXNorm <= 0.45f else snapForFuse.lastTouchXNorm >= 0.55f
+                            if (sideGripFresh || sameSideLive) {
+                                lastGripFollowMs = nowMs
+                                val yNow = YAxisEstimator.estimate(
+                                    side = activeSideRef, snapshot = snapForFuse, nowElapsedMs = nowMs,
+                                    leftHotRatio = prefs.hotYRatio(HandSide.LEFT), rightHotRatio = prefs.hotYRatio(HandSide.RIGHT),
+                                    screenHeightPx = screenH, palmOffsetPx = palmOffsetPx, explicitTouchRatio = null,
+                                    allowRecentTouchPriority = false, lyingOffsetRatio = gate.lyingOffsetRatio, pitchDeg = gate.pitchDeg
+                                )
+                                overlayController.smoothUpdateGripY(yNow.first, yNow.second)
+                            }
+                        }
+                    } else if (proposal != null && proposal != fusionEngine.committedSide()) {
+                        fusionEngine.commitSwitch(proposal, nowMs)
+                    }
+                    // 状态对账（v9）：动画被取消等原因导致胶囊停在旧侧、融合已提交新侧时，
+                    // 旧版因不再产生 proposal 而永久分叉；现周期性补一次换边。
+                    if (overlayController.isShowing() && proposal == null &&
+                        fusionEngine.committedSide() != overlayController.currentSide() &&
+                        nowMs - lastSwitchTriggerMs >= 900L && nowMs >= manualOverrideUntilMs
+                    ) {
+                        requestSwitchToSide(fusionEngine.committedSide(), manual = false)
+                    }
+                }
+
+                val activeSideNow = if (overlayController.isShowing()) overlayController.currentSide() else fusionEngine.committedSide()
+                val committedCount = fusionEngine.autoSwitchCount()
+                val effectiveResult = result.copy(
+                    committedSide = fusionEngine.committedSide(),
+                    suggestedSwitch = null,
+                    autoSwitchCount = committedCount
+                )
+                val liveGripYEst = YAxisEstimator.estimate(
+                    side = activeSideNow,
+                    snapshot = snapForFuse,
+                    nowElapsedMs = nowMs,
+                    leftHotRatio = prefs.hotYRatio(HandSide.LEFT),
+                    rightHotRatio = prefs.hotYRatio(HandSide.RIGHT),
+                    screenHeightPx = screenH,
+                    palmOffsetPx = palmOffsetPx,
+                    explicitTouchRatio = null,
+                    allowRecentTouchPriority = false,
+                    lyingOffsetRatio = gate.lyingOffsetRatio,
+                    pitchDeg = gate.pitchDeg
+                )
+
+                if (forceTelemetryRefresh || nowMs - lastTelemetryMs >= 140L) {
+                    forceTelemetryRefresh = false
+                    lastTelemetryMs = nowMs
+                    val text = formatTelemetryDetailed(effectiveResult, imuEst, snapForFuse, liveGripYEst)
+                    OverlayEventBus.postTelemetry(text)
+                    if (prefs.telemetryEnabled) telemetryController.update(text)
+                    val hasGripTouch = snapForFuse != null && !snapForFuse.keyboardFiltered &&
+                        (snapForFuse.liveTouchActive || snapForFuse.hasPalmContact ||
+                            (activeSideNow.isLeft && snapForFuse.leftGripYNorm > 0f) ||
+                            (!activeSideNow.isLeft && snapForFuse.rightGripYNorm > 0f))
+                    val inManualHold = nowMs < manualOverrideUntilMs || pressLocked
+                    val hasPostureEv = result.postureWeight >= 0.12f
+                    val hasTouchEv = result.touchWeight >= 0.06f
+                    val unlearnedFallback = !inManualHold && !hasPostureEv && !hasTouchEv
+                    val cardTierLabel = when {
+                        unlearnedFallback -> "未学习·兜底"
+                        inManualHold && result.tier == com.gripsense.caller.engine.EvidenceTier.FROZEN -> "手动已锁定"
+                        else -> result.tier.label
+                    }
+                    OverlayEventBus.postGripState(
+                        LiveGripUiState(
+                            side = activeSideNow,
+                            scoreS = result.s,
+                            gripYRatio = liveGripYEst.first,
+                            gripZoneLabel = YAxisEstimator.gripZoneLabel(liveGripYEst.first),
+                            gripSourceTag = if (unlearnedFallback) "点屏幕或速记教它识别" else liveGripYEst.second,
+                            tierLabel = cardTierLabel,
+                            rollDeg = Math.toDegrees(imuEst.rollFastRad.toDouble()).toFloat(),
+                            pitchDeg = gate.pitchDeg,
+                            handoffCount = committedCount,
+                            hasActiveGripTouch = hasGripTouch,
+                            active = true
+                        )
+                    )
+                }
+
+                val hasDemand = overlayController.isShowing() || labStreaming || foregroundPreviewActive ||
+                    nowMs < manualLearnUntilMs || stack.activeSessions().any { !it.collapsedBySwipe }
+                if (!hasDemand) break
+                delay(20L)
+            }
+            stopImuSamplerNow()
+        }
+    }
+
+    private fun requestSwitchToSide(targetSide: HandSide, manual: Boolean) {
+        if (!overlayController.isShowing()) return
+        val curSession = overlayController.currentDisplayedSession() ?: return
+        if (overlayController.isPressLocked() || pressLocked) return
+
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val estImu = imuSampler?.currentEstimate() ?: com.gripsense.caller.engine.ImuEstimate()
+        val palmOffsetPx = ScreenMetricsUtil.dp(appContext, prefs.palmYOffsetDp.toFloat())
+        val landscape = appContext.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val gateNow = gateEvaluator.evaluate(
+            estImu.gx, estImu.gy, estImu.gz, estImu.gyroMag, landscape,
+            keyboardVisibleCache || effectiveLocalKeyboardVisible(nowMs)
+        )
+        val (bestSnap, bestOk) = bestTouchSnapshot(nowMs)
+
+        val yEst = YAxisEstimator.estimate(
+            side = targetSide,
+            snapshot = if (bestOk) bestSnap else null,
+            nowElapsedMs = nowMs,
+            leftHotRatio = prefs.hotYRatio(HandSide.LEFT),
+            rightHotRatio = prefs.hotYRatio(HandSide.RIGHT),
+            screenHeightPx = ScreenMetricsUtil.screenSize(appContext).y,
+            palmOffsetPx = palmOffsetPx,
+            explicitTouchRatio = null,
+            allowRecentTouchPriority = false,
+            lyingOffsetRatio = gateNow.lyingOffsetRatio,
+            pitchDeg = gateNow.pitchDeg
+        )
+        val moved = curSession.copy(side = targetSide)
+        // 事务化换边（v9）：悬浮窗接受后才提交融合/session 状态；
+        // 旧版先 commit 再动画，被按压锁拒绝或动画取消后三方状态永久分叉且不再重试。
+        val accepted = overlayController.switchToSide(targetSide, yEst.first, yEst.second, moved)
+        if (!accepted) return
+        lastSwitchTriggerMs = nowMs
+        // 影子模式：只记录决策与纠正，不影响本次切换；数据脱敏、可清除
+        shadowLog.record(nowMs, targetSide, manual, if (manual) 1f else kotlin.math.abs(fusionEngine.smoothedS))
+        prefs.shadowDecisionLogData = shadowLog.encode()
+        stack.upsert(moved)
+        if (manual) {
+            fusionEngine.syncLockedSide(targetSide, nowMs)
+            // 手动切边不写模板（理由见 manualSwitchHand），只给短保护期防立刻跳回
+            manualOverrideUntilMs = nowMs + 2000L
+            forceTelemetryRefresh = true
+        } else if (targetSide != fusionEngine.committedSide()) {
+            fusionEngine.commitSwitch(targetSide, nowMs)
+        }
+        OverlayEventBus.post(
+            "${if (manual) "手动" else "智感换手"}切至${targetSide.label()} · 高度 ${(yEst.first * 100).roundToInt()}%（${yEst.second} · ${YAxisEstimator.gripZoneLabel(yEst.first)}）"
+        )
+    }
+
+    private fun formatTelemetryDetailed(
+        r: com.gripsense.caller.engine.FusionResult,
+        imu: com.gripsense.caller.engine.ImuEstimate,
+        snap: TouchFeatureData?,
+        gripYEst: Pair<Float, String>
+    ): String {
+        val sStr = if (r.s >= 0f) "+%.2f".format(r.s) else "%.2f".format(r.s)
+
+        val touchW = "触控:%.2f(w%.2f)".format(r.touchDir, r.touchWeight)
+        val imuW = "IMU:%.2f(w%.2f)".format(r.imuDir, r.imuWeight)
+        val rollDeg = Math.toDegrees(imu.rollFastRad.toDouble()).roundToInt()
+        val yPct = (gripYEst.first * 100).roundToInt()
+        val sideNow = if (overlayController.isShowing()) overlayController.currentSide().label() else r.committedSide.label()
+        val inManualHold = android.os.SystemClock.elapsedRealtime() < manualOverrideUntilMs || r.pressLocked
+        val hasPostureEv = r.postureWeight >= 0.12f
+        val hasTouchEv = r.touchWeight >= 0.06f
+        val handLabel = when {
+            inManualHold -> if (r.committedSide.isLeft) "左手已锁定(手动/速记)" else "右手已锁定(手动/速记)"
+            !hasPostureEv && !hasTouchEv -> "握姿待识别(暂靠${r.committedSide.label()}兜底)"
+            hasPostureEv && r.postureWeight >= r.touchWeight -> if (r.committedSide.isLeft) "左手判定(传感器)" else "右手判定(传感器)"
+            else -> if (r.committedSide.isLeft) "左手判定(触控)" else "右手判定(触控)"
+        }
+        val tX = snap?.let { if (it.lastTouchXNorm >= 0f) "%.2f".format(it.lastTouchXNorm) else "--" } ?: "--"
+        val line1 = "S=$sStr → $handLabel · $sideNow · [${r.tier.label}] · 握位:${yPct}%(${gripYEst.second})"
+        val pStr = "姿:%.2f(w%.2f)".format(r.postureDir, r.postureWeight)
+        val line2 = "$touchW | $imuW | $pStr | 触点X:$tX"
+        val line3 = "滚转${rollDeg}° 倾角${r.gate.pitchDeg.toInt()}° | ω%.1f | 换手#${r.autoSwitchCount} | ${r.touchStreamState}".format(imu.gyroMag)
+        return "$line1\n$line2\n$line3"
+    }
+
+    private fun ensureForegroundKeepAliveService() {
+        try {
+            CallOverlayService.ensureRunning(appContext)
+        } catch (_: Throwable) {
+            try {
+                appContext.startService(Intent(appContext, CallOverlayService::class.java))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun onOverlayServiceStarted(service: CallOverlayService) = Unit
+
+    fun onOverlayServiceDestroyed(service: CallOverlayService) {
+        mainHandler.post {
+            if (!initialized) return@post
+            if (overlayController.isShowing() && stack.activeSessions().isEmpty()) {
+                overlayController.removeWindowImmediate()
+            }
+        }
+    }
+}
+
+/**
+ * 保存当前存活的 NotificationListenerService 实例引用，供动作核验查询 activeNotifications（仅内存引用，不持有跨进程资源）。
+ */
+object IncomingNotificationListenerHolder {
+    @Volatile
+    var activeInstance: IncomingNotificationListenerService? = null
+}
