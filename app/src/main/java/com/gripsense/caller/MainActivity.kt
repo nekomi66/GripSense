@@ -110,6 +110,26 @@ class MainActivity : AppCompatActivity() {
 
         tvRomInfo.text = RomPrivatePermissionRouter.deviceSummary(this)
 
+        // 多页面导航（v20）：首页 / 校准 / 设置 / 关于，一次只显示一页
+        val pages = listOf(R.id.pageHome, R.id.pageCalib, R.id.pageSettings, R.id.pageAbout)
+        val tabs = listOf(R.id.tabHome, R.id.tabCalib, R.id.tabSettings, R.id.tabAbout)
+        fun showPage(index: Int) {
+            pages.forEachIndexed { i, id ->
+                findViewById<View>(id).visibility = if (i == index) View.VISIBLE else View.GONE
+            }
+            tabs.forEachIndexed { i, id ->
+                val tv = findViewById<android.widget.TextView>(id)
+                tv.setTypeface(null, if (i == index) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                tv.setTextColor(
+                    if (i == index) getColor(R.color.text_primary) else getColor(R.color.text_secondary)
+                )
+            }
+        }
+        tabs.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener { showPage(i) } }
+        findViewById<View>(R.id.tvAboutAuthor).setOnClickListener {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/nekomi66")))
+        }
+
         // 高级与实验区默认折叠（v19 主界面重构）：首页只留日常所需
         findViewById<View>(R.id.btnToggleAdvanced).setOnClickListener { btn ->
             val container = findViewById<View>(R.id.advancedContainer)
