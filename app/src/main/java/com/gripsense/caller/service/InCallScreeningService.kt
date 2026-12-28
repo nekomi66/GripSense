@@ -19,6 +19,7 @@ class InCallScreeningService : CallScreeningService() {
     override fun onScreenCall(callDetails: Call.Details) {
         try {
             if (callDetails.callDirection == Call.Details.DIRECTION_INCOMING) {
+                CallOverlayService.ensureRunning(this)
                 val number = callDetails.handle?.schemeSpecificPart
                 if (!number.isNullOrBlank()) {
                     ContactEnricher.recordScreeningNumber(number)

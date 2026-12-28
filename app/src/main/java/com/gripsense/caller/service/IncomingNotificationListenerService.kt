@@ -17,6 +17,12 @@ class IncomingNotificationListenerService : NotificationListenerService() {
         super.onListenerConnected()
         com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = this
         CallRuntime.onNotificationListenerConnected(this)
+        CallOverlayService.ensureRunning(this)
+        try {
+            // 补投断线期间仍在响铃的通知，解决重连后也不弹
+            activeNotifications?.forEach { CallRuntime.onNotificationPosted(it) }
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -34,6 +40,7 @@ class IncomingNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn != null) {
+            CallOverlayService.ensureRunning(this)
             CallRuntime.onNotificationPosted(sbn)
         }
     }
@@ -48,6 +55,21 @@ class IncomingNotificationListenerService : NotificationListenerService() {
     override fun onDestroy() {
         com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = null
         CallRuntime.onNotificationListenerDestroyed(this)
+        kick(this)
         super.onDestroy()
+    }
+
+    companion object {
+        fun kick(context: android.content.Context) {
+            if (com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance != null) return
+            try {
+                requestRebind(
+                    android.content.ComponentName(
+                        context, IncomingNotificationListenerService::class.java
+                    )
+                )
+            } catch (_: Throwable) {
+            }
+        }
     }
 }

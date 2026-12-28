@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.gripsense.caller.MainActivity
 import com.gripsense.caller.R
@@ -23,10 +25,25 @@ import com.gripsense.caller.statemachine.SimScene
  */
 class CallOverlayService : Service() {
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val watchdog = object : Runnable {
+        override fun run() {
+            IncomingNotificationListenerService.kick(this@CallOverlayService)
+            handler.postDelayed(this, 30_000L)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         startForegroundWithNotification()
         CallRuntime.onOverlayServiceStarted(this)
+        handler.post(watchdog)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        IncomingNotificationListenerService.kick(this)
+        ensureRunning(this)
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -46,12 +63,13 @@ class CallOverlayService : Service() {
             ACTION_EDGE_INSET_CHANGED -> CallRuntime.refreshOverlayVisuals()
             else -> Unit
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         CallRuntime.onOverlayServiceDestroyed(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
@@ -61,7 +79,7 @@ class CallOverlayService : Service() {
         val channelId = CHANNEL_ID
         val nm = getSystemService(NotificationManager::class.java)
         nm?.createNotificationChannel(
-            NotificationChannel(channelId, getString(R.string.service_channel_name), NotificationManager.IMPORTANCE_MIN).apply {
+            NotificationChannel(channelId, getString(R.string.service_channel_name), NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false)
                 enableVibration(false)
             }
@@ -96,8 +114,13 @@ class CallOverlayService : Service() {
         private const val CHANNEL_ID = "grip_overlay_service_channel"
 
         fun ensureRunning(context: Context) {
-            val intent = Intent(context, CallOverlayService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(
+                    context, Intent(context, CallOverlayService::class.java)
+                )
+            } catch (_: Throwable) {
+                // 后台启动被系统拒绝时不崩溃；由系统绑定回调/开机/sticky 再恢复
+            }
         }
 
         fun stop(context: Context) {
@@ -118,7 +141,30 @@ class CallOverlayService : Service() {
                 if (scene != null) putExtra(EXTRA_SCENE_ORDINAL, scene.ordinal)
                 putExtra(EXTRA_SIDE_ORDINAL, side?.ordinal ?: -1)
             }
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                context.startService(intent)
+            } catch (_: Throwable) {
+                dispatch(intent)
+                ensureRunning(context)
+            }
+        }
+
+        private fun dispatch(intent: Intent?) {
+            when (intent?.action) {
+                ACTION_SHOW_SIMULATED_CALL -> {
+                    val scene = SimScene.values().getOrElse(
+                        intent.getIntExtra(EXTRA_SCENE_ORDINAL, 0)
+                    ) { SimScene.LONG_NAME }
+                    val n = intent.getIntExtra(EXTRA_SIDE_ORDINAL, -1)
+                    val side = if (n >= 0) HandSide.values().getOrElse(n) { HandSide.RIGHT } else null
+                    CallRuntime.showSimulatedScene(scene, side)
+                }
+                ACTION_SWITCH_SIDE -> CallRuntime.manualSwitchHand()
+                ACTION_DISMISS -> CallRuntime.manualDismissOverlay(
+                    "已手动收起胶囊（后台来电监听仍工作）"
+                )
+                ACTION_EDGE_INSET_CHANGED -> CallRuntime.refreshOverlayVisuals()
+            }
         }
     }
 }
