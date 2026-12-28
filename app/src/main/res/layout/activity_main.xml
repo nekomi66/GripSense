@@ -323,14 +323,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/pageSettings"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
         <!-- 权限与环境 -->
         <TextView
             style="@style/AppleGroupHeader"
