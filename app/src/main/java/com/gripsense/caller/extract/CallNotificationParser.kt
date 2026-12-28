@@ -38,6 +38,7 @@ class CallNotificationParser(private val context: Context) {
     private fun fallbackCarrierAcceptAction(n: Notification, pkg: String): Notification.Action? {
         val actions = n.actions ?: return null
         if (actions.size < 2) return null
+        if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return null
         if (!isCarrierPackage(pkg) && n.category != Notification.CATEGORY_CALL && n.fullScreenIntent == null) return null
         return actions.firstOrNull { it.actionIntent != null }
     }

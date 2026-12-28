@@ -163,6 +163,7 @@ class GripFusionEngine {
         // LYING（屏幕朝下/躺卧）时 roll 仍有信息，降权使用而不是清零（v9）；
         // FLAT/HORIZ 下 roll 失去左右含义，仍禁用纯姿态切换。
         val postureGateFactor = when {
+            imu.sensorAgeMs > 500L -> 0f
             !gate.allowImuSwitch || pressLocked -> 0f
             gate.status == GateStatus.NORMAL -> 1f
             gate.status == GateStatus.LYING -> 0.55f
