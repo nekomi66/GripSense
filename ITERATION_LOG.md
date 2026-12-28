@@ -72,3 +72,5 @@
   phoneState(无权限恒IDLE全失效)+退场动画竞态。改真相源activeNotifications复核
   (removed/inCall/idle/offhook全走scheduleReverify,strict判据才删)、看门狗以会话存在为准、
   窗口generation防旧回调删新窗、ongoing分类统一accept含fallback。
+- 00:17 v31 Kimi Flash三轮max(共59952 tokens)后台不判左右：键盘缓存TTL1600ms+探针TTL3200ms
+  stop/ERR清缓存、查询超时清inFlight、冷启动900ms后重评初始侧纠正、看门狗重启融合循环。
