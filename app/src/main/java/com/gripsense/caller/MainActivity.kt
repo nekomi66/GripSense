@@ -111,8 +111,8 @@ class MainActivity : AppCompatActivity() {
         tvRomInfo.text = RomPrivatePermissionRouter.deviceSummary(this)
 
         // 多页面导航（v20）：首页 / 校准 / 设置 / 关于，一次只显示一页
-        val pages = listOf(R.id.pageHome, R.id.pageCalib, R.id.pageSettings, R.id.pageAbout)
-        val tabs = listOf(R.id.tabHome, R.id.tabCalib, R.id.tabSettings, R.id.tabAbout)
+        val pages = listOf(R.id.pageHome, R.id.pageSettings, R.id.pageLab)
+        val tabs = listOf(R.id.tabHome, R.id.tabSettings, R.id.tabLab)
         fun showPage(index: Int) {
             pages.forEachIndexed { i, id ->
                 findViewById<View>(id).visibility = if (i == index) View.VISIBLE else View.GONE
@@ -121,11 +121,9 @@ class MainActivity : AppCompatActivity() {
                 val tv = findViewById<android.widget.TextView>(id)
                 tv.setTypeface(null, if (i == index) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 tv.setTextColor(
-                    if (i == index) getColor(R.color.text_primary) else getColor(R.color.text_secondary)
+                    if (i == index) com.google.android.material.color.MaterialColors.getColor(tv, com.google.android.material.R.attr.colorPrimary) else getColor(R.color.text_secondary)
                 )
-                tv.setBackgroundResource(
-                    if (i == index) R.drawable.bg_segment_selected else 0
-                )
+
             }
         }
         tabs.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener { showPage(i) } }
@@ -133,13 +131,6 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/nekomi66")))
         }
 
-        // 高级与实验区默认折叠（v19 主界面重构）：首页只留日常所需
-        findViewById<View>(R.id.btnToggleAdvanced).setOnClickListener { btn ->
-            val container = findViewById<View>(R.id.advancedContainer)
-            val expand = container.visibility != View.VISIBLE
-            container.visibility = if (expand) View.VISIBLE else View.GONE
-            (btn as? android.widget.TextView)?.text = if (expand) "高级与实验 ⌄" else "高级与实验 ›"
-        }
 
         findViewById<View>(R.id.btnRefreshPerms).setOnClickListener {
             ShizukuManager.refreshStatus()
