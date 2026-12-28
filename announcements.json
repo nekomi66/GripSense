@@ -1,6 +1,17 @@
 {
   "announcements": [
     {
+      "id": "2026-12-28-privacy-first",
+      "title": "隐私保护承诺：本地优先，数据不出手机",
+      "content": "GripSense 不注册、不登录、无广告、无统计。通话、通知、联系人与握姿数据只在设备本地处理，校准模板、开关与握姿记录只保存在本机。\n\n只有检查更新、下载更新和拉取公告时才访问网络，不携带任何个人数据；项目以 AGPL-3.0 开源，代码可自行审计。\n\n完整隐私政策见仓库 PRIVACY.md。",
+      "level": "important",
+      "link": "https://github.com/nekomi66/GripSense/blob/main/PRIVACY.md",
+      "linkLabel": "阅读隐私政策",
+      "publishedAt": "2026-12-28",
+      "expiresAt": "2027-06-30",
+      "pinned": true
+    },
+    {
       "id": "2026-12-28-v27-redesign",
       "title": "v27 全新界面、云端更新与 Cloudflare 加速",
       "content": "本次更新重新设计了首页、校准、实验与设置四个页面，所有文字与卡片都收进安全区域；新增从 GitHub Releases 检查并下载安装包，以及从仓库读取的云端公告。\n\n更新元数据、公告和 APK 下载均优先走 Cloudflare 反代，失败自动切回 GitHub 直连。\n\n接听 / 挂断链路修复：通话通知在操作后消失时不再误取消核验；无 READ_PHONE_STATE 时用音频模式辅助判定；实验页新增「电话功能自检」。",

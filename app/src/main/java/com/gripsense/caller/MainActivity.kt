@@ -206,6 +206,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnLiterature).setOnClickListener {
             showLiteratureDialog()
         }
+        findViewById<View>(R.id.btnPrivacyPolicy).setOnClickListener {
+            openWeb("https://github.com/nekomi66/GripSense/blob/main/PRIVACY.md")
+        }
+        findViewById<View>(R.id.btnLicense).setOnClickListener {
+            openWeb("https://github.com/nekomi66/GripSense/blob/main/LICENSE")
+        }
         findViewById<View>(R.id.btnHomeCalibrate).setOnClickListener {
             bottomNav.selectedItemId = R.id.nav_calib
         }

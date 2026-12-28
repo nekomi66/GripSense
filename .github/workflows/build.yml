@@ -79,16 +79,26 @@ jobs:
           PY
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          # Tags are immutable once published. A new release needs a new versionName.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; then
+            REMOTE_TAG_SHA=$(git ls-remote --tags origin "refs/tags/$TAG" | awk '{print $1}')
+            if [ "$REMOTE_TAG_SHA" != "$GITHUB_SHA" ]; then
+              echo "Tag $TAG already points to $REMOTE_TAG_SHA, not this commit."
+              echo "Bump versionName/versionCode to publish a new release; skipping publish for this commit."
+              echo "SKIP_RELEASE=true" >> "$GITHUB_ENV"
+            fi
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
       - name: Publish Release and update.json
+        if: env.SKIP_RELEASE != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           NOTES="$RUNNER_TEMP/release-notes.md"
           TITLE="GripSense $TAG"
-          # 同一个 versionName 重复构建时，让 tag 始终指向这次真正产出 APK 的提交。
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push -f origin "refs/tags/$TAG"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES" --latest
             gh release upload "$TAG" "release-assets/$APK_NAME" release-assets/update.json --clobber

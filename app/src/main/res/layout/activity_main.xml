@@ -982,9 +982,49 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
                             android:lineSpacingMultiplier="1.35"
-                            android:text="校准模板与切换记录只保存在本机；更新和公告只向 GitHub 发起只读请求，不上传任何个人数据。"
+                            android:text="本地优先：校准模板、握姿记录、公告已读状态只保存在本机；通话与通知内容只在设备上处理。更新与公告只会向 GitHub 与 Cloudflare 发起只读 HTTPS 请求，不携带任何个人数据。"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:lineSpacingMultiplier="1.35"
+                            android:text="本项目以 GNU AGPL v3.0-or-later 开源。"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPrivacyPolicy"
+                                style="@style/GripPrimaryButton"
+                                android:layout_width="0dp"
+                                android:layout_height="42dp"
+                                android:layout_weight="1"
+                                android:minHeight="0dp"
+                                android:text="隐私政策"
+                                android:textSize="13.5sp" />
+
+                            <Space
+                                android:layout_width="8dp"
+                                android:layout_height="1dp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnLicense"
+                                style="@style/GripTonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="42dp"
+                                android:layout_weight="1"
+                                android:minHeight="0dp"
+                                android:text="AGPL-3.0 许可"
+                                android:textSize="13.5sp" />
+                        </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
