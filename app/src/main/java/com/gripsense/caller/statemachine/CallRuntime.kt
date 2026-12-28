@@ -86,6 +86,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                 watchdogOn = false
                 return
             }
+            if (fusionJob?.isActive != true) startImuAndFusionLoop()
             val cur = overlayController.displayedSessionId()
             if (!overlayController.isDismissing() &&
                 (cur == null || valid.none { it.sessionId == cur })
@@ -237,6 +238,12 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
     @Volatile
     private var keyboardVisibleCache: Boolean = false
+    private var keyboardCacheValueMs: Long = 0L
+
+    private fun freshCachedKeyboard(nowMs: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
+        val t = keyboardCacheValueMs
+        return keyboardVisibleCache && t > 0L && (nowMs - t) in 0L..1600L
+    }
 
     private var lastKeyboardSentState: Boolean = false
     private var keyboardCacheRefreshMs: Long = 0L
@@ -1004,6 +1011,19 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         }
 
         overlayController.showSession(positioned, yPair.first, yPair.second)
+        if (!positioned.isSimulated && isNewArrival) {
+            // 冷启动纠正（Kimi三轮）：传感器预热后重新评估初始侧，未操作时纠正
+            val sideAtStart = positioned.side
+            mainHandler.postDelayed({
+                if (overlayController.isShowing() &&
+                    overlayController.currentSide() == sideAtStart &&
+                    android.os.SystemClock.elapsedRealtime() >= manualOverrideUntilMs
+                ) {
+                    val suggested = initialSensorSuggestedSide()
+                    if (suggested != sideAtStart) requestSwitchToSide(suggested, manual = false)
+                }
+            }, 900L)
+        }
         startProximityIfNeeded()
 
         OverlayEventBus.post(
@@ -1718,6 +1738,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                     lastTouchHealthCheckMs = nowMs
                     if (ShizukuManager.isReady()) {
                         healthQueryInFlight = true
+                        mainHandler.postDelayed({ healthQueryInFlight = false }, 1200L)
                         ShizukuManager.asyncQueryTouchMonitorHealth { running, _ ->
                             touchStreamRunningCache = running && isScreenInteractive()
                             if (!running && isScreenInteractive()) {
@@ -1735,8 +1756,10 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                     keyboardCacheRefreshMs = nowMs
                     if (ShizukuManager.isReady() && screenOn) {
                         kbQueryInFlight = true
+                        mainHandler.postDelayed({ kbQueryInFlight = false }, 1000L)
                         ShizukuManager.asyncQueryKeyboardVisible { kb ->
                             keyboardVisibleCache = kb
+                            keyboardCacheValueMs = android.os.SystemClock.elapsedRealtime()
                             if (kb != lastKeyboardSentState) {
                                 lastKeyboardSentState = kb
                                 ShizukuManager.setKeyboardVisibleToProbe(kb)
@@ -1763,7 +1786,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                     gateEvaluator.evaluate(
                         rawImuEst.gx, rawImuEst.gy, rawImuEst.gz, rawImuEst.gyroMag, landscape,
                         // 首页预览时本 App 在前台且无输入框，远程键盘探针误报不得冻结融合（v18）
-                        ((keyboardVisibleCache && !foregroundPreviewActive) || effectiveLocalKeyboardVisible(nowMs)) && screenOn
+                        ((freshCachedKeyboard(nowMs) && !foregroundPreviewActive) || effectiveLocalKeyboardVisible(nowMs)) && screenOn
                     )
                 } else {
                     com.gripsense.caller.engine.GateSnapshot(
@@ -1963,7 +1986,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         val landscape = appContext.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val gateNow = gateEvaluator.evaluate(
             estImu.gx, estImu.gy, estImu.gz, estImu.gyroMag, landscape,
-            keyboardVisibleCache || effectiveLocalKeyboardVisible(nowMs)
+            freshCachedKeyboard() || effectiveLocalKeyboardVisible(nowMs)
         )
         val (bestSnap, bestOk) = bestTouchSnapshot(nowMs)
 

@@ -23,6 +23,20 @@ class ForegroundWindowProbe {
 
     @Volatile
     private var cachedKeyboardShown: Boolean = false
+    @Volatile private var cachedKeyboardAtMs: Long = 0L
+
+    private fun clearProbeKeyboard() {
+        cachedKeyboardShown = false
+        cachedKeyboardAtMs = 0L
+    }
+
+    private fun freshProbeKeyboard(): Boolean {
+        val t = cachedKeyboardAtMs
+        val age = android.os.SystemClock.elapsedRealtime() - t
+        val fresh = t > 0L && age in 0L..3200L
+        if (!fresh && cachedKeyboardShown) clearProbeKeyboard()
+        return fresh && cachedKeyboardShown
+    }
 
     @Volatile
     private var cachedFullscreen: Boolean = false
@@ -44,6 +58,7 @@ class ForegroundWindowProbe {
     }
 
     fun stop() {
+        clearProbeKeyboard()
         try {
             executor?.shutdownNow()
         } catch (_: Throwable) {
@@ -52,14 +67,20 @@ class ForegroundWindowProbe {
     }
 
     private fun refreshTick() {
-        if (!screenInteractive) return
+        if (!screenInteractive) {
+            clearProbeKeyboard()
+            return
+        }
         val out = ShellCommandRunner.run(
             "dumpsys input_method 2>/dev/null | grep -E 'mInputShown|mIsInputViewShown|mImeWindowVis'; " +
                 "echo __WIN_SPLIT__; " +
                 "dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp'",
             1400L
         )
-        if (out.startsWith("ERR:")) return
+        if (out.isBlank() || out.trimStart().startsWith("ERR:")) {
+            clearProbeKeyboard()
+            return
+        }
         val parts = out.split("__WIN_SPLIT__")
         parseKeyboardDump(parts.getOrElse(0) { "" })
         if (parts.size > 1) parseWindowDump(parts[1])
@@ -85,7 +106,7 @@ class ForegroundWindowProbe {
             }
         }
         if (sawFocusLine) cachedForegroundPkg = pkgFromFocus
-        cachedFullscreen = pkgFromFocus.isNotEmpty() && !cachedKeyboardShown && text.contains("FULLSCREEN")
+        cachedFullscreen = pkgFromFocus.isNotEmpty() && !freshProbeKeyboard() && text.contains("FULLSCREEN")
     }
 
     private fun parseKeyboardDump(text: String) {
@@ -104,12 +125,17 @@ class ForegroundWindowProbe {
                 shown = true
             }
         }
-        if (sawField) cachedKeyboardShown = shown
+        if (sawField) {
+            cachedKeyboardShown = shown
+            cachedKeyboardAtMs = android.os.SystemClock.elapsedRealtime()
+        } else {
+            clearProbeKeyboard()
+        }
     }
 
     fun foregroundPackage(): String = cachedForegroundPkg
 
-    fun isInputMethodShown(): Boolean = cachedKeyboardShown
+    fun isInputMethodShown(): Boolean = freshProbeKeyboard()
 
     fun isForegroundFullscreen(): Boolean = cachedFullscreen
 }
