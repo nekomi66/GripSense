@@ -270,6 +270,13 @@ class PrefsRepository(context: Context) {
             prefs.edit().putLong(KEY_PENDING_DOWNLOAD_VERSION_CODE, value).apply()
         }
 
+    /** Cloudflare 加速下载失败时改走 GitHub 直连的备用地址。 */
+    var pendingUpdateMirrorUrl: String?
+        get() = prefs.getString(KEY_PENDING_DOWNLOAD_MIRROR_URL, null)
+        set(value) {
+            prefs.edit().putString(KEY_PENDING_DOWNLOAD_MIRROR_URL, value).apply()
+        }
+
     fun hotYRatio(side: HandSide): Float {
         val key = if (side.isLeft) KEY_LEFT_HOT_Y else KEY_RIGHT_HOT_Y
         return ScreenMetricsUtil.clampTargetRatio(prefs.getFloat(key, DEFAULT_HOT_Y_RATIO))
@@ -341,6 +348,7 @@ class PrefsRepository(context: Context) {
         private const val KEY_PENDING_DOWNLOAD_FILE = "pending_update_download_file"
         private const val KEY_PENDING_DOWNLOAD_SHA = "pending_update_download_sha"
         private const val KEY_PENDING_DOWNLOAD_VERSION_CODE = "pending_update_download_version_code"
+        private const val KEY_PENDING_DOWNLOAD_MIRROR_URL = "pending_update_download_mirror_url"
         const val SELF_LEARN_WEIGHT = 0.15f
     }
 }

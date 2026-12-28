@@ -13,8 +13,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 只依赖 GitHub 的云端能力：
- * - 更新：读取仓库 GitHub Releases（tag 形如 v2.19.0，资产 GripSense-*.apk + update.json）；
+ * 只依赖 GitHub（经 Cloudflare Worker 反代加速）的云端能力：
+ * - 更新：读取 GitHub Releases latest/download/update.json 元数据，再下载同名 APK；
  * - 公告：读取仓库 main 分支的 announcements.json。
  *
  * 不保存、不需要也不接受任何 GitHub Token；仓库公开后 App 以匿名方式访问。
@@ -30,8 +30,8 @@ object CloudCenter {
     private fun get(url: String, accept: String = "application/vnd.github+json"): HttpResult {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 15_000
+            connectTimeout = 6_000
+            readTimeout = 10_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Accept", accept)
@@ -49,9 +49,9 @@ object CloudCenter {
     }
 
     private fun describeHttpFailure(code: Int, body: String): String = when (code) {
-        404 -> "找不到仓库内容（HTTP 404）：仓库可能尚未公开，或公告文件不存在"
-        403 -> "GitHub 拒绝了本次请求（HTTP 403），可能触发了匿名调用频率限制，请稍后再试"
-        429 -> "GitHub 请求过于频繁（HTTP 429），请稍后再试"
+        404 -> "找不到云端内容（HTTP 404）：仓库可能尚未公开，或资源尚未发布"
+        403 -> "云端服务拒绝了请求（HTTP 403），可能被网络策略或 Cloudflare 拦截，请稍后再试"
+        429 -> "请求过于频繁（HTTP 429），请稍后再试"
         else -> {
             val rate = try {
                 JSONObject(body).optString("message").take(80)
@@ -66,7 +66,7 @@ object CloudCenter {
         CloudResult.Failure(describeHttpFailure(code, body))
 
     private fun networkFailure(t: Throwable): CloudResult.Failure =
-        CloudResult.Failure("无法连接 GitHub：${t.message ?: "网络不可用"}（请检查网络与代理）")
+        CloudResult.Failure("无法连接更新服务：${t.message ?: "网络不可用"}（请检查网络或代理）")
 
     // ==================== 更新检查 ====================
 
@@ -86,92 +86,83 @@ object CloudCenter {
     }
 
     private fun fetchUpdateBlocking(currentVersionCode: Long, currentVersionName: String): CloudResult<ReleaseUpdate?> {
-        val res = get(CloudUrls.RELEASES_URL)
+        var lastFailure: CloudResult.Failure? = null
+        // Prefer the Cloudflare proxies, then fall back to GitHub's /releases/latest/download URL.
+        // This avoids the anonymous GitHub API rate limit entirely.
+        for (proxyBase in CloudUrls.PROXY_BASES) {
+            val attempt = try {
+                fetchLatestUpdate(proxyBase, CloudUrls.proxyLatestUrl(proxyBase), currentVersionCode, currentVersionName)
+            } catch (t: Throwable) {
+                networkFailure(t)
+            }
+            if (attempt is CloudResult.Success) return attempt
+            if (attempt is CloudResult.Failure) lastFailure = attempt
+        }
+        val direct = try {
+            fetchLatestUpdate(null, CloudUrls.LATEST_UPDATE_URL, currentVersionCode, currentVersionName)
+        } catch (t: Throwable) {
+            networkFailure(t)
+        }
+        if (direct is CloudResult.Success) return direct
+        if (direct is CloudResult.Failure) lastFailure = direct
+        return lastFailure ?: CloudResult.Failure("无法获取更新信息")
+    }
+
+    private fun fetchLatestUpdate(
+        proxyBase: String?,
+        url: String,
+        currentVersionCode: Long,
+        currentVersionName: String
+    ): CloudResult<ReleaseUpdate?> {
+        val res = get(url, "application/json")
         if (res.code !in 200..299) return httpFailure(res.code, res.body)
-        val array = try {
-            JSONArray(res.body)
+        val json = try {
+            JSONObject(res.body)
         } catch (_: Throwable) {
-            return CloudResult.Failure("GitHub 返回的 Release 数据格式异常")
+            return CloudResult.Failure("更新元数据格式异常")
         }
 
-        data class Candidate(val semver: SemVer, val release: JSONObject, val assets: JSONArray)
-        val candidates = ArrayList<Candidate>()
-        for (i in 0 until array.length()) {
-            val release = array.optJSONObject(i) ?: continue
-            if (release.optBoolean("draft", false)) continue
-            if (release.optBoolean("prerelease", false)) continue
-            val semver = SemVer.parse(release.optString("tag_name")) ?: continue
-            val assets = release.optJSONArray("assets") ?: JSONArray()
-            candidates.add(Candidate(semver, release, assets))
+        val rawVersionName = json.optString("versionName").trim()
+        val tag = json.optString("tag").trim().ifBlank {
+            if (rawVersionName.isNotBlank()) "v${rawVersionName.substringBefore("-")}" else ""
         }
-        candidates.sortWith(
-            compareByDescending<Candidate> { it.semver }.thenByDescending { it.release.optString("published_at") }
-        )
+        val apkName = json.optString("apk").trim()
+        val versionName = rawVersionName.ifBlank { tag.removePrefix("v") }
+        if (tag.isBlank() || !CloudUrls.isSafeSegment(tag) ||
+            apkName.isBlank() || !CloudUrls.isSafeSegment(apkName) ||
+            !apkName.endsWith(".apk", ignoreCase = true)
+        ) {
+            return CloudResult.Failure("更新元数据缺少有效的 tag 或 apk 文件名")
+        }
 
-        val currentSemver = SemVer.parse(currentVersionName) ?: SemVer(0, 0, 0)
-        for (candidate in candidates) {
-            val apkAssets = ArrayList<JSONObject>()
-            var metaAssetUrl: String? = null
-            for (j in 0 until candidate.assets.length()) {
-                val asset = candidate.assets.optJSONObject(j) ?: continue
-                val name = asset.optString("name")
-                val url = asset.optString("browser_download_url")
-                if (name.endsWith(".apk", ignoreCase = true)) apkAssets.add(asset)
-                if (name == "update.json" && CloudUrls.isTrustedAsset(url)) metaAssetUrl = url
-            }
-            if (apkAssets.isEmpty()) continue
+        val versionCode = json.optLong("versionCode", 0L)
+        if (versionCode > 0L) {
+            if (versionCode <= currentVersionCode) return CloudResult.Success(null)
+        } else {
+            val remote = SemVer.parse(versionName) ?: SemVer.parse(tag)
+            val current = SemVer.parse(currentVersionName) ?: SemVer(0, 0, 0)
+            if (remote == null || remote <= current) return CloudResult.Success(null)
+        }
 
-            var meta: JSONObject? = null
-            if (metaAssetUrl != null) {
-                val metaRes = get(metaAssetUrl, "application/octet-stream")
-                if (metaRes.code in 200..299) {
-                    meta = try {
-                        JSONObject(metaRes.body)
-                    } catch (_: Throwable) {
-                        null
-                    }
-                }
-            }
-
-            val metaVersionCode = meta?.optLong("versionCode", 0L) ?: 0L
-            if (meta != null && metaVersionCode > 0L) {
-                if (metaVersionCode <= currentVersionCode) {
-                    // 已安装版本不低于 Release 声明的版本，继续看更旧的 Release 没有意义。
-                    return CloudResult.Success(null)
-                }
-            } else {
-                if (candidate.semver <= currentSemver) continue
-            }
-
-            val wantApkName = meta?.optString("apk")?.takeIf { it.isNotBlank() }
-            var apkAsset = if (wantApkName != null) {
-                apkAssets.firstOrNull { it.optString("name") == wantApkName }
-            } else {
-                apkAssets.firstOrNull()
-            }
-            if (apkAsset == null) apkAsset = apkAssets.firstOrNull() ?: continue
-            val apkUrl = apkAsset.optString("browser_download_url")
-            if (!CloudUrls.isTrustedDownload(apkUrl)) continue
-
-            val releaseNotes = meta?.optString("notes")?.takeIf { it.isNotBlank() }
-                ?: candidate.release.optString("body")
-            return CloudResult.Success(
-                ReleaseUpdate(
-                    versionCode = metaVersionCode,
-                    versionName = meta?.optString("versionName")?.takeIf { it.isNotBlank() }
-                        ?: candidate.semver.toString(),
-                    tagName = candidate.release.optString("tag_name"),
-                    apkUrl = apkUrl,
-                    apkName = apkAsset.optString("name"),
-                    sha256 = meta?.optString("sha256")?.takeIf { it.isNotBlank() },
-                    sizeBytes = meta?.optLong("size", 0L) ?: apkAsset.optLong("size", 0L),
-                    notes = releaseNotes.take(6000),
-                    htmlUrl = CloudUrls.safeWebUrl(candidate.release.optString("html_url")) ?: "",
-                    publishedAt = candidate.release.optString("published_at")
-                )
+        val githubUrl = CloudUrls.githubDownloadUrl(tag, apkName)
+            ?: return CloudResult.Failure("更新元数据中的下载路径无效")
+        val proxyUrl = if (proxyBase != null) CloudUrls.proxyDownloadUrl(proxyBase, tag, apkName) else null
+        val notes = json.optString("notes").trim().ifBlank { "本次更新包含界面优化与问题修复。" }
+        return CloudResult.Success(
+            ReleaseUpdate(
+                versionCode = versionCode,
+                versionName = versionName,
+                tagName = tag,
+                apkUrl = proxyUrl ?: githubUrl,
+                apkName = apkName,
+                sha256 = json.optString("sha256").trim().takeIf { it.isNotBlank() },
+                sizeBytes = json.optLong("size", 0L),
+                notes = notes.take(6000),
+                htmlUrl = CloudUrls.releasePageUrl(tag),
+                publishedAt = json.optString("builtAt"),
+                mirrorUrl = if (proxyUrl != null) githubUrl else null
             )
-        }
-        return CloudResult.Success(null)
+        )
     }
 
     // ==================== 云端公告 ====================
@@ -188,15 +179,32 @@ object CloudCenter {
     }
 
     private fun fetchAnnouncementsBlocking(): CloudResult<AnnouncementPayload> {
-        val url = "${CloudUrls.ANNOUNCEMENTS_URL}?ts=${System.currentTimeMillis()}"
-        val res = get(url, "application/json")
-        if (res.code !in 200..299) return httpFailure(res.code, res.body)
-        val items = try {
-            parseAnnouncements(res.body)
-        } catch (_: Throwable) {
-            return CloudResult.Failure("announcements.json 格式异常，请检查公告文件")
+        var lastFailure: CloudResult.Failure? = null
+        val sources = ArrayList<Pair<String?, String>>()
+        for (proxyBase in CloudUrls.PROXY_BASES) {
+            sources.add(proxyBase to CloudUrls.proxyAnnouncementsUrl(proxyBase))
         }
-        return CloudResult.Success(AnnouncementPayload(items, res.body))
+        sources.add(null to "${CloudUrls.ANNOUNCEMENTS_URL}?ts=${System.currentTimeMillis()}")
+        for ((_, url) in sources) {
+            val res = try {
+                get(url, "application/json")
+            } catch (t: Throwable) {
+                lastFailure = networkFailure(t)
+                continue
+            }
+            if (res.code !in 200..299) {
+                lastFailure = httpFailure(res.code, res.body)
+                continue
+            }
+            val items = try {
+                parseAnnouncements(res.body)
+            } catch (_: Throwable) {
+                lastFailure = CloudResult.Failure("announcements.json 格式异常，请检查公告文件")
+                continue
+            }
+            return CloudResult.Success(AnnouncementPayload(items, res.body))
+        }
+        return lastFailure ?: CloudResult.Failure("无法获取公告")
     }
 
     fun parseAnnouncements(raw: String): List<Announcement> {

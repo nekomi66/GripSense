@@ -42,6 +42,7 @@ import com.gripsense.caller.calibration.CalibrationWizardActivity
 import com.gripsense.caller.cloud.Announcement
 import com.gripsense.caller.cloud.CloudCenter
 import com.gripsense.caller.cloud.CloudResult
+import com.gripsense.caller.cloud.CloudUrls
 import com.gripsense.caller.cloud.ReleaseUpdate
 import com.gripsense.caller.cloud.UpdateInstaller
 import com.gripsense.caller.data.PrefsRepository
@@ -1209,6 +1210,7 @@ class MainActivity : AppCompatActivity() {
             }
             append("\n")
             if (!update.sha256.isNullOrBlank()) append("安装前会校验 SHA-256。\n")
+            append("下载优先使用 Cloudflare 加速，失败会自动切回 GitHub 直连。\n")
             append("\n")
             append(update.notes.ifBlank { "本次更新包含界面优化与问题修复。" }.trim())
         }
@@ -1260,6 +1262,7 @@ class MainActivity : AppCompatActivity() {
         prefs.pendingUpdateFileName = ticket.fileName
         prefs.pendingUpdateSha = update.sha256
         prefs.pendingUpdateVersionCode = update.versionCode
+        prefs.pendingUpdateMirrorUrl = update.mirrorUrl
         Toast.makeText(this, "已开始下载，完成后会拉起系统安装器", Toast.LENGTH_LONG).show()
     }
 
@@ -1269,6 +1272,7 @@ class MainActivity : AppCompatActivity() {
         prefs.pendingUpdateFileName = null
         prefs.pendingUpdateSha = null
         prefs.pendingUpdateVersionCode = 0L
+        prefs.pendingUpdateMirrorUrl = null
     }
 
     private fun handlePendingUpdateDownload(silent: Boolean) {
@@ -1354,6 +1358,33 @@ class MainActivity : AppCompatActivity() {
             }
             DownloadManager.STATUS_FAILED -> {
                 val reason = snapshot.reason
+                val mirror = prefs.pendingUpdateMirrorUrl
+                val fileName = prefs.pendingUpdateFileName
+                if (!mirror.isNullOrBlank() && !fileName.isNullOrBlank() &&
+                    CloudUrls.isTrustedDownload(mirror)
+                ) {
+                    val oldId = prefs.pendingUpdateDownloadId
+                    prefs.pendingUpdateMirrorUrl = null
+                    UpdateInstaller.cancel(this, oldId)
+                    val ticket = UpdateInstaller.enqueueUrl(
+                        this,
+                        mirror,
+                        fileName,
+                        "GripSense 更新"
+                    )
+                    if (ticket != null) {
+                        prefs.pendingUpdateDownloadId = ticket.id
+                        prefs.pendingUpdateFileName = ticket.fileName
+                        if (!silent) {
+                            Toast.makeText(
+                                this,
+                                "Cloudflare 加速下载失败，已自动切换 GitHub 直连重试",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        return
+                    }
+                }
                 clearPendingUpdateDownload()
                 if (!silent) {
                     showErrorDialog("更新包下载失败", "下载失败（原因码 $reason），请检查网络后重试。")

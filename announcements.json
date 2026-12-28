@@ -2,8 +2,8 @@
   "announcements": [
     {
       "id": "2026-12-28-v27-redesign",
-      "title": "v27 全新界面与云端更新上线",
-      "content": "本次更新重新设计了首页、校准、实验与设置四个页面，所有文字与卡片都收进安全区域；新增从 GitHub Releases 检查并下载安装包，以及从仓库读取的云端公告。\n\n接听 / 挂断链路修复：通话通知在操作后消失时不再误取消核验；无 READ_PHONE_STATE 时用音频模式辅助判定；实验页新增「电话功能自检」。",
+      "title": "v27 全新界面、云端更新与 Cloudflare 加速",
+      "content": "本次更新重新设计了首页、校准、实验与设置四个页面，所有文字与卡片都收进安全区域；新增从 GitHub Releases 检查并下载安装包，以及从仓库读取的云端公告。\n\n更新元数据、公告和 APK 下载均优先走 Cloudflare 反代，失败自动切回 GitHub 直连。\n\n接听 / 挂断链路修复：通话通知在操作后消失时不再误取消核验；无 READ_PHONE_STATE 时用音频模式辅助判定；实验页新增「电话功能自检」。",
       "level": "important",
       "link": "https://github.com/nekomi66/GripSense/releases",
       "linkLabel": "查看 Releases",

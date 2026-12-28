@@ -1,0 +1,11 @@
+name = "gripsense-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-28"
+workers_dev = true
+
+# The production custom domain is also managed in the Cloudflare dashboard/API:
+#   AAAA gripsense.7319520.xyz -> 100:: (proxied)
+#   Worker route: gripsense.7319520.xyz/*
+routes = [
+  { pattern = "gripsense.7319520.xyz/*", custom_domain = false }
+]

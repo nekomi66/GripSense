@@ -30,26 +30,47 @@ object UpdateInstaller {
     }
 
     fun enqueue(context: Context, update: ReleaseUpdate): DownloadTicket? {
-        if (!CloudUrls.isTrustedDownload(update.apkUrl)) return null
+        return enqueueUrl(
+            context = context,
+            url = update.apkUrl,
+            fileName = fileNameFor(update),
+            title = "GripSense ${update.versionName}"
+        )
+    }
+
+    fun enqueueUrl(context: Context, url: String, fileName: String, title: String): DownloadTicket? {
+        if (!CloudUrls.isTrustedDownload(url)) return null
         val dm = context.getSystemService(DownloadManager::class.java) ?: return null
-        val fileName = fileNameFor(update)
+        val safeName = fileName
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(80)
+            .ifBlank { "GripSense-update.apk" }
+            .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return null
         try {
-            val target = File(dir, fileName)
+            val target = File(dir, safeName)
             if (target.exists()) target.delete()
-            val request = DownloadManager.Request(Uri.parse(update.apkUrl)).apply {
-                setTitle("GripSense ${update.versionName}")
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(title)
                 setDescription("正在下载更新安装包")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+                setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, safeName)
                 setMimeType("application/vnd.android.package-archive")
-                addRequestHeader("User-Agent", "GripSense-Android/${update.versionName}")
+                addRequestHeader("User-Agent", "GripSense-Android")
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(false)
             }
-            return DownloadTicket(dm.enqueue(request), fileName)
+            return DownloadTicket(dm.enqueue(request), safeName)
         } catch (_: Throwable) {
             return null
+        }
+    }
+
+    fun cancel(context: Context, downloadId: Long) {
+        if (downloadId <= 0L) return
+        try {
+            context.getSystemService(DownloadManager::class.java)?.remove(downloadId)
+        } catch (_: Throwable) {
         }
     }
 

@@ -513,7 +513,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
                             android:lineSpacingMultiplier="1.25"
-                            android:text="更新包来自 GitHub Releases，公告来自仓库 main 分支的 announcements.json。仓库需设为公开，App 不需要也不保存 GitHub Token。"
+                            android:text="更新读取 GitHub Releases 最新元数据，公告读取仓库 main 分支的 announcements.json。下载走 Cloudflare 反代加速，失败自动切回 GitHub 直连；仓库需公开，App 不保存任何 Token。"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp" />
                     </LinearLayout>
