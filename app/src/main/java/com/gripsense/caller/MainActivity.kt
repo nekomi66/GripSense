@@ -123,6 +123,9 @@ class MainActivity : AppCompatActivity() {
                 tv.setTextColor(
                     if (i == index) getColor(R.color.text_primary) else getColor(R.color.text_secondary)
                 )
+                tv.setBackgroundResource(
+                    if (i == index) R.drawable.bg_segment_selected else 0
+                )
             }
         }
         tabs.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener { showPage(i) } }

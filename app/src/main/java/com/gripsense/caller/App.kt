@@ -11,6 +11,8 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 动态取色（Material You）：主色跟随壁纸，背景/文字保持 Apple 中性层级
+        com.google.android.material.color.DynamicColors.applyToActivitiesIfAvailable(this)
         instance = this
         com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(this)
         CallRuntime.init(this)
