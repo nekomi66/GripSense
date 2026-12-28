@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 规格书 5.1：胶囊宽 68–76dp，按键 48–52dp，信息头 32–38dp -->
+    <dimen name="capsule_width">74dp</dimen>
+    <dimen name="capsule_b_width">64dp</dimen>
+    <dimen name="capsule_top_bottom_pad">2.5dp</dimen>
+    <dimen name="capsule_header_height">36dp</dimen>
+    <dimen name="capsule_gap_top">5dp</dimen>
+    <dimen name="capsule_divider_height">0.5dp</dimen>
+    <dimen name="capsule_gap_bottom">4.5dp</dimen>
+    <dimen name="capsule_button_size">50dp</dimen>
+    <dimen name="capsule_button_spacing">9dp</dimen>
+    <!-- 方案 A 总高度 = 5 + 36 + 10 + 50 + 9 + 50 = 160dp，处于 200dp 单侧手势排除限额内 -->
+</resources>

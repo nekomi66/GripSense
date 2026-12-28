@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">智感握姿来电</string>
+    <string name="service_channel_name">智感握姿悬浮窗运行状态</string>
+    <string name="service_running_title">智感握姿悬浮服务运行中</string>
+    <string name="service_running_text">来电悬浮代理已就绪（点击打开控制台）</string>
+    <string name="btn_accept">接听</string>
+    <string name="btn_decline">挂断</string>
+    <string name="btn_speaker">免提切换</string>
+</resources>

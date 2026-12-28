@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apple HIG + Material Design 3 Tonal Palette (Dark) -->
+    <color name="bg_page">#000000</color>
+    <color name="card_bg">#1C1C1E</color>
+    <color name="card_stroke">#1FFFFFFF</color>
+    <color name="surface_container">#121214</color>
+    <color name="surface_container_low">#18181B</color>
+    <color name="surface_container_high">#26262A</color>
+    <color name="surface_container_highest">#323236</color>
+
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#99EBEBF5</color>
+
+    <color name="apple_blue">#0A84FF</color>
+    <color name="apple_blue_container">#142B4A</color>
+    <color name="apple_blue_on_container">#78BAFF</color>
+    <color name="apple_green">#30D158</color>
+    <color name="apple_green_container">#12341D</color>
+    <color name="apple_red">#FF453A</color>
+    <color name="apple_orange">#FF9F0A</color>
+    <color name="apple_purple">#BF5AF2</color>
+
+    <color name="segment_bg">#2C2C2E</color>
+    <color name="segment_selected">#48484A</color>
+    <color name="secondary_btn_bg">#262830</color>
+    <color name="hairline">#38383A</color>
+    <color name="brand_green">#0A84FF</color>
+    <color name="brand_tint_bg">#142B4A</color>
+    <color name="sim_tag_bg">#2C2C2E</color>
+    <color name="status_ok">#30D158</color>
+    <color name="status_warn">#FF9F0A</color>
+    <color name="status_info">#0A84FF</color>
+    <color name="header_start">#1C1C1E</color>
+    <color name="header_center">#1C1C1E</color>
+    <color name="header_end">#1C1C1E</color>
+    <color name="status_bar_color">#000000</color>
+    <color name="nav_bar_color">#000000</color>
+    <color name="pill_bg">#262830</color>
+    <color name="pill_text">#78BAFF</color>
+    <color name="cal_pad_bg">#16345C</color>
+</resources>
