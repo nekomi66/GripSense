@@ -68,3 +68,7 @@
   延迟核验、响铃看门狗、OFFHOOK去抖只删当前会话、核验异常解锁、纯图标兜底ongoing守卫、
   Shizuku telecom反射可访问、NLS详情ComponentName、通知权限真检、IMU陈旧帧清零。
   未修P1/P2清单见 kimi_audit_*.txt（双来电核验、退场动画竞态、联系人号码绑定等）。
+- 00:02 v30 Kimi Flash三轮排查(max推理,共97441 tokens)胶囊桌面后台闪退：根因v29保护全靠
+  phoneState(无权限恒IDLE全失效)+退场动画竞态。改真相源activeNotifications复核
+  (removed/inCall/idle/offhook全走scheduleReverify,strict判据才删)、看门狗以会话存在为准、
+  窗口generation防旧回调删新窗、ongoing分类统一accept含fallback。
