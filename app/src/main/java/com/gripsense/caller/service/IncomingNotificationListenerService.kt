@@ -23,6 +23,12 @@ class IncomingNotificationListenerService : NotificationListenerService() {
         com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = null
         CallRuntime.onNotificationListenerDisconnected()
         super.onListenerDisconnected()
+        // 发布前加固（Kimi 审查 P0）：监听被系统断开后主动请求重绑，
+        // 否则划掉最近任务/系统回收后监听静默失效、来电胶囊永不出现。
+        try {
+            requestRebind(android.content.ComponentName(this, IncomingNotificationListenerService::class.java))
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
