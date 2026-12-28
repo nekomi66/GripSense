@@ -52,6 +52,13 @@ class OverlayWindowController(private val context: Context) {
     private val animator = CapsuleAnimator()
 
     private var capsuleView: CapsuleView? = null
+    private var windowGen = 0
+    private var dismissing = false
+
+    fun displayedSessionId(): String? =
+        if (!dismissing && capsuleView?.parent != null) currentSession?.sessionId else null
+
+    fun isDismissing(): Boolean = dismissing
     private var layoutParams: WindowManager.LayoutParams? = null
     private var currentSession: CapsuleSession? = null
     private var activeSide: HandSide = prefs.defaultSide
@@ -225,6 +232,10 @@ class OverlayWindowController(private val context: Context) {
     }
 
     fun showSession(session: CapsuleSession, targetRatio: Float, ySourceTag: String) {
+        val wasDismissing = dismissing
+        windowGen++
+        dismissing = false
+        if (wasDismissing) capsuleView?.takeIf { it.parent != null }?.let { animator.slideToVisible(it) }
         hideEdgeHandle()
         val existing = capsuleView
         if (existing != null && existing.parent != null) {
@@ -446,15 +457,20 @@ class OverlayWindowController(private val context: Context) {
 
     fun dismissAnimated(reason: String? = null, onRemoved: (() -> Unit)? = null) {
         val view = capsuleView
+        val gen = ++windowGen
         if (view == null || view.parent == null) {
+            dismissing = false
             removeWindowImmediate()
             if (reason != null) com.gripsense.caller.statemachine.OverlayEventBus.post(reason)
             onRemoved?.invoke()
             return
         }
+        dismissing = true
         view.hideBubbleImmediately()
         resetLpWidthToBodyWidth()
         animator.slideOut(view, offScreenOffsetX(activeSide)) {
+            if (gen != windowGen || capsuleView !== view) return@slideOut
+            dismissing = false
             removeWindowImmediate()
             onRemoved?.invoke()
         }
