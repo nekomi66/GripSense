@@ -12,8 +12,8 @@ android {
         applicationId = "com.gripsense.caller"
         minSdk = 26
         targetSdk = 34
-        versionCode = 31
-        versionName = "2.16.0-gripsense-v24"
+        versionCode = 32
+        versionName = "2.17.0-gripsense-v25-icon"
     }
 
     buildFeatures {
