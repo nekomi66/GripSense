@@ -1573,7 +1573,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                     android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 val gate = if (imuFresh) {
                     gateEvaluator.evaluate(
-                        rawImuEst.gx, rawImuEst.gy, rawImuEst.gz, rawImuEst.gyroMag, landscape, (keyboardVisibleCache || effectiveLocalKeyboardVisible(nowMs)) && screenOn
+                        rawImuEst.gx, rawImuEst.gy, rawImuEst.gz, rawImuEst.gyroMag, landscape,
+                        // 首页预览时本 App 在前台且无输入框，远程键盘探针误报不得冻结融合（v18）
+                        ((keyboardVisibleCache && !foregroundPreviewActive) || effectiveLocalKeyboardVisible(nowMs)) && screenOn
                     )
                 } else {
                     com.gripsense.caller.engine.GateSnapshot(

@@ -97,19 +97,11 @@ class ForegroundWindowProbe {
             if (t.contains("mInputShown=") || t.contains("mIsInputViewShown=")) {
                 sawField = true
             }
-            if (t.contains("mInputShown=true") || t.contains("mIsInputViewShown=true")) {
+            // v18 真机修复（华为 P40/HarmonyOS）：mImeWindowVis 的 bit1 在该 ROM 上
+            // 键盘隐藏时也置位，旧逻辑据此误判键盘常开，融合被永久冻结（姿态权重恒 0）。
+            // 只认 mInputShown=true 这一明确字段，不再用 vis 位与 mIsInputViewShown 单独判定。
+            if (t.contains("mInputShown=true")) {
                 shown = true
-            }
-            val visMatch = imeVisRegex.find(t)
-            if (visMatch != null) {
-                sawField = true
-                val raw = visMatch.groupValues[1]
-                val v = if (raw.startsWith("0x", ignoreCase = true)) {
-                    raw.substring(2).toIntOrNull(16)
-                } else {
-                    raw.toIntOrNull()
-                }
-                if (v != null && (v and 2) != 0) shown = true
             }
         }
         if (sawField) cachedKeyboardShown = shown
