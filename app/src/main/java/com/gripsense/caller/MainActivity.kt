@@ -1,13 +1,22 @@
 package com.gripsense.caller
 
 import android.Manifest
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.method.LinkMovementMethod
+import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -15,15 +24,26 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import com.gripsense.caller.calibration.CalibrationWizardActivity
+import com.gripsense.caller.cloud.Announcement
+import com.gripsense.caller.cloud.CloudCenter
+import com.gripsense.caller.cloud.CloudResult
+import com.gripsense.caller.cloud.ReleaseUpdate
+import com.gripsense.caller.cloud.UpdateInstaller
 import com.gripsense.caller.data.PrefsRepository
 import com.gripsense.caller.engine.HandModelMode
 import com.gripsense.caller.debug.CallSimulator
@@ -36,6 +56,9 @@ import com.gripsense.caller.statemachine.CallRuntime
 import com.gripsense.caller.statemachine.HandSide
 import com.gripsense.caller.statemachine.OverlayEventBus
 import com.gripsense.caller.statemachine.SimScene
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -46,6 +69,9 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: PrefsRepository
+    private lateinit var scrollView: androidx.core.widget.NestedScrollView
+    private lateinit var bottomBar: View
+    private lateinit var bottomNav: BottomNavigationView
     private lateinit var gripVisualizerView: GripVisualizerView
     private lateinit var permissionContainer: LinearLayout
     private lateinit var simSceneContainer: LinearLayout
@@ -62,6 +88,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCalibrationStatus: TextView
     private lateinit var tvMaterialDesc: TextView
     private lateinit var tvModelDesc: TextView
+    private lateinit var tvVersion: TextView
+    private lateinit var tvUpdateStatus: TextView
+    private lateinit var tvUpdateBannerTitle: TextView
+    private lateinit var tvUpdateBannerSummary: TextView
+    private lateinit var cardUpdateBanner: View
     private lateinit var dotShizukuSummary: View
 
     private var suppressSliderCallback: Boolean = false
@@ -69,6 +100,41 @@ class MainActivity : AppCompatActivity() {
     private var labCapsuleSwitch: MaterialSwitch? = null
     private var defaultSideSwitch: MaterialSwitch? = null
     private var lastRenderedShizukuState: ShizukuManager.ConnectionState? = null
+
+    private var currentPage: Int = 0
+    private var pendingUpdate: ReleaseUpdate? = null
+    private var updateFetchInFlight: Boolean = false
+    private var announcementFetchInFlight: Boolean = false
+    private var autoCloudAttemptedThisProcess: Boolean = false
+    private var downloadReceiverRegistered: Boolean = false
+    private var pendingUpdateToDownload: ReleaseUpdate? = null
+    private var updateInstallInFlight: Boolean = false
+    private var lastShownPage: Int = -1
+    private var manualUpdateQueued: Boolean = false
+    private var manualAnnouncementQueued: Boolean = false
+
+    private val pageIds = intArrayOf(R.id.pageHome, R.id.pageCalib, R.id.pageLab, R.id.pageSettings)
+    private val navIds = intArrayOf(R.id.nav_home, R.id.nav_calib, R.id.nav_lab, R.id.nav_settings)
+
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val target = pendingUpdateToDownload
+        pendingUpdateToDownload = null
+        if (target != null && UpdateInstaller.canInstall(this)) {
+            startUpdateDownload(target)
+        }
+    }
+
+    private val updateDownloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id > 0L && id == prefs.pendingUpdateDownloadId) {
+                handlePendingUpdateDownload(silent = false)
+            }
+        }
+    }
 
     private val multiPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -83,10 +149,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupEdgeToEdge()
         setContentView(R.layout.activity_main)
 
         prefs = PrefsRepository(this)
 
+        scrollView = findViewById(R.id.scrollView)
+        bottomBar = findViewById(R.id.bottomBar)
+        bottomNav = findViewById(R.id.bottomNav)
         gripVisualizerView = findViewById(R.id.gripVisualizerView)
         gripVisualizerView.setOnClickListener {
             startActivity(Intent(this, com.gripsense.caller.calibration.CalibrationWizardActivity::class.java))
@@ -106,48 +176,46 @@ class MainActivity : AppCompatActivity() {
         tvCalibrationStatus = findViewById(R.id.tvCalibrationStatus)
         tvMaterialDesc = findViewById(R.id.tvMaterialDesc)
         tvModelDesc = findViewById(R.id.tvModelDesc)
+        tvVersion = findViewById(R.id.tvVersion)
+        tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
+        tvUpdateBannerTitle = findViewById(R.id.tvUpdateBannerTitle)
+        tvUpdateBannerSummary = findViewById(R.id.tvUpdateBannerSummary)
+        cardUpdateBanner = findViewById(R.id.cardUpdateBanner)
         dotShizukuSummary = findViewById(R.id.dotShizukuSummary)
 
         tvRomInfo.text = RomPrivatePermissionRouter.deviceSummary(this)
 
-        // 多页面导航（v20）：首页 / 校准 / 设置 / 关于，一次只显示一页
-        val pages = listOf(R.id.pageHome, R.id.pageSettings, R.id.pageLab)
-        val tabs = listOf(R.id.tabHome, R.id.tabSettings, R.id.tabLab)
-        fun showPage(index: Int) {
-            pages.forEachIndexed { i, id ->
-                findViewById<View>(id).visibility = if (i == index) View.VISIBLE else View.GONE
-            }
-            tabs.forEachIndexed { i, id ->
-                val tv = findViewById<android.widget.TextView>(id)
-                tv.setTypeface(null, if (i == index) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-                tv.setTextColor(
-                    if (i == index) com.google.android.material.color.MaterialColors.getColor(tv, com.google.android.material.R.attr.colorPrimary) else getColor(R.color.text_secondary)
-                )
+        // 四个页面由底部导航切换：首页 / 校准 / 实验 / 设置
+        bottomNav.setOnItemSelectedListener { item ->
+            val index = navIds.indexOf(item.itemId)
+            if (index >= 0) showPage(index)
+            true
+        }
+        val initialPage = savedInstanceState?.getInt(KEY_SELECTED_PAGE, 0) ?: 0
+        bottomNav.selectedItemId = navIds[initialPage.coerceIn(0, navIds.lastIndex)]
+        showPage(initialPage)
 
-            }
-        }
-        tabs.forEachIndexed { i, id -> findViewById<View>(id).setOnClickListener { showPage(i) } }
-                // 文献列表：DOI 直链可点击
-        run {
-            val tv = findViewById<android.widget.TextView>(R.id.tvLiterature)
-            val text = getString(R.string.literature_list)
-            val spannable = android.text.SpannableString(text)
-            val doiRegex = Regex("""DOI:(10\.\S+)""")
-            for (m in doiRegex.findAll(text)) {
-                val doi = m.groupValues[1].trimEnd('.', ',', ')')
-                spannable.setSpan(
-                    android.text.style.URLSpan("https://doi.org/" + doi),
-                    m.range.first, m.range.last + 1,
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-            tv.text = spannable
-            tv.movementMethod = android.text.method.LinkMovementMethod.getInstance()
-        }
+        tvVersion.text = "v${currentVersionName()}"
         findViewById<View>(R.id.tvAboutAuthor).setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/nekomi66")))
+            openWeb("https://github.com/nekomi66")
+        }
+        findViewById<View>(R.id.btnOpenRepo).setOnClickListener {
+            openWeb("https://github.com/nekomi66/GripSense")
+        }
+        findViewById<View>(R.id.btnLiterature).setOnClickListener {
+            showLiteratureDialog()
+        }
+        findViewById<View>(R.id.btnHomeCalibrate).setOnClickListener {
+            bottomNav.selectedItemId = R.id.nav_calib
+        }
+        findViewById<View>(R.id.btnHomePermissions).setOnClickListener {
+            bottomNav.selectedItemId = R.id.nav_settings
+        }
+        findViewById<View>(R.id.btnPhoneDiag).setOnClickListener {
+            showPhoneActionDiagnostics()
         }
 
+        setupCloudUi()
 
         findViewById<View>(R.id.btnRefreshPerms).setOnClickListener {
             ShizukuManager.refreshStatus()
@@ -217,6 +285,7 @@ class MainActivity : AppCompatActivity() {
         setupSettingsSwitches()
         setupSliders()
         setupBlacklistEditor()
+        setupWindowInsets()
     }
 
     private fun setupMaterialSegment() {
@@ -669,6 +738,9 @@ class MainActivity : AppCompatActivity() {
         CallRuntime.setForegroundPreviewActive(true)
         mainHandlerShizuku.removeCallbacks(shizukuUiRefreshRunnable)
         mainHandlerShizuku.post(shizukuUiRefreshRunnable)
+        registerDownloadReceiver()
+        maybeAutoCloud()
+        handlePendingUpdateDownload(silent = true)
     }
 
     override fun onResume() {
@@ -720,6 +792,7 @@ class MainActivity : AppCompatActivity() {
         OverlayEventBus.telemetryListener = null
         OverlayEventBus.gripStateListener = null
         mainHandlerShizuku.removeCallbacks(shizukuUiRefreshRunnable)
+        unregisterDownloadReceiver()
         super.onStop()
     }
 
@@ -904,6 +977,608 @@ class MainActivity : AppCompatActivity() {
         refreshShizukuHeader(forceDetailRefresh = true)
     }
 
+    // ==================== 页面、Insets 与云端功能 ====================
+
+    private fun setupEdgeToEdge() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        val night = (resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !night
+            isAppearanceLightNavigationBars = !night
+        }
+    }
+
+    private fun setupWindowInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(scrollView) { _, insets ->
+            applyWindowInsets(insets)
+            insets
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(bottomBar) { _, insets ->
+            applyWindowInsets(insets)
+            insets
+        }
+        // bottomBar 首次测量出真实高度后，重新计算滚动内容的底部留白，避免最后一张卡片被导航栏遮住。
+        bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            ViewCompat.getRootWindowInsets(bottomBar)?.let { applyWindowInsets(it) }
+        }
+        ViewCompat.requestApplyInsets(scrollView)
+    }
+
+    private fun applyWindowInsets(insets: WindowInsetsCompat) {
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+        val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+        scrollView.setPadding(bars.left, bars.top, bars.right, 0)
+        bottomBar.setPadding(0, 0, 0, bars.bottom)
+        val content = scrollView.getChildAt(0) ?: return
+        val bottomPad = if (ime.bottom > 0) {
+            ime.bottom + dp(18f)
+        } else {
+            bottomBar.height + dp(18f)
+        }
+        content.setPadding(
+            content.paddingLeft,
+            content.paddingTop,
+            content.paddingRight,
+            maxOf(bottomPad, dp(28f))
+        )
+    }
+
+    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun showPage(index: Int) {
+        val safe = index.coerceIn(0, pageIds.lastIndex)
+        if (lastShownPage == 2 && safe != 2) {
+            // 实验台开关只在实验页激活；切走页面立刻释放传感器流，兑现页面上的承诺。
+            if (labStreamSwitch?.isChecked == true || labCapsuleSwitch?.isChecked == true) {
+                labStreamSwitch?.isChecked = false
+                labCapsuleSwitch?.isChecked = false
+                CallRuntime.setLabStreaming(false, false)
+            }
+        }
+        lastShownPage = safe
+        currentPage = safe
+        pageIds.forEachIndexed { i, id ->
+            findViewById<View>(id).visibility = if (i == safe) View.VISIBLE else View.GONE
+        }
+        if (bottomNav.selectedItemId != navIds[safe]) {
+            bottomNav.selectedItemId = navIds[safe]
+        }
+        scrollView.scrollTo(0, 0)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(KEY_SELECTED_PAGE, currentPage)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun currentVersionCode(): Long {
+        return try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    private fun currentVersionName(): String {
+        return try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
+        } catch (_: Throwable) {
+            "0.0.0"
+        }
+    }
+
+    private fun setupCloudUi() {
+        refreshUpdateStatus()
+        val cached = ReleaseUpdate.fromJson(prefs.cachedUpdateJson)
+        if (cached != null && cached.isNewerThan(currentVersionCode(), currentVersionName())) {
+            showUpdateBanner(cached)
+        } else {
+            prefs.cachedUpdateJson = null
+            pendingUpdate = null
+            cardUpdateBanner.visibility = View.GONE
+        }
+        findViewById<View>(R.id.btnCheckUpdate).setOnClickListener { checkForUpdate(manual = true) }
+        findViewById<View>(R.id.btnAnnouncementsHeader).setOnClickListener { fetchAnnouncements(manual = true) }
+        findViewById<View>(R.id.btnAnnouncements).setOnClickListener { fetchAnnouncements(manual = true) }
+        findViewById<View>(R.id.btnUpdateBanner).setOnClickListener {
+            val update = pendingUpdate
+            if (update != null) {
+                showUpdateDialog(update)
+            } else {
+                Toast.makeText(this, "暂无可用的更新信息", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun refreshUpdateStatus() {
+        val base = "当前版本 v${currentVersionName()}"
+        val update = pendingUpdate
+        val lastCheck = prefs.lastUpdateCheckAt
+        tvUpdateStatus.text = when {
+            update != null -> buildString {
+                append(base)
+                append("\n发现新版本 v${displayVersion(update)}")
+                if (update.versionCode > 0L) append("（versionCode ${update.versionCode}）")
+            }
+            lastCheck > 0L -> "$base\n上次检查：${SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(lastCheck))}"
+            else -> "$base\n尚未检查更新"
+        }
+    }
+
+    private fun showUpdateBanner(update: ReleaseUpdate?) {
+        pendingUpdate = update
+        if (update != null) {
+            cardUpdateBanner.visibility = View.VISIBLE
+            tvUpdateBannerTitle.text = "发现新版本 v${displayVersion(update)}"
+            tvUpdateBannerSummary.text = update.notes
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotBlank() }
+                ?.take(90)
+                ?: "从 GitHub Releases 获取更新"
+        } else {
+            cardUpdateBanner.visibility = View.GONE
+        }
+        refreshUpdateStatus()
+    }
+
+    private fun maybeAutoCloud() {
+        if (autoCloudAttemptedThisProcess) return
+        autoCloudAttemptedThisProcess = true
+        fetchAnnouncements(manual = false)
+        val sixHours = 6 * 60 * 60 * 1000L
+        if (System.currentTimeMillis() - prefs.lastUpdateCheckAt > sixHours) {
+            checkForUpdate(manual = false)
+        }
+    }
+
+    private fun checkForUpdate(manual: Boolean) {
+        if (updateFetchInFlight) {
+            if (manual) {
+                manualUpdateQueued = true
+                Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        updateFetchInFlight = true
+        val button = findViewById<TextView>(R.id.btnCheckUpdate)
+        val previousText = button.text
+        if (manual) {
+            button.isEnabled = false
+            button.text = "检查中…"
+        }
+        CloudCenter.checkUpdate(currentVersionCode(), currentVersionName()) { result ->
+            updateFetchInFlight = false
+            if (isFinishing || isDestroyed) return@checkUpdate
+            val showAsManual = manual || manualUpdateQueued
+            manualUpdateQueued = false
+            if (manual) {
+                button.isEnabled = true
+                button.text = previousText
+            }
+            when (result) {
+                is CloudResult.Success -> {
+                    prefs.lastUpdateCheckAt = System.currentTimeMillis()
+                    val update = result.value
+                    if (update != null) {
+                        prefs.cachedUpdateJson = update.toJson()
+                        showUpdateBanner(update)
+                        if (showAsManual) showUpdateDialog(update)
+                    } else {
+                        prefs.cachedUpdateJson = null
+                        showUpdateBanner(null)
+                        if (showAsManual) Toast.makeText(this, "已是最新版本", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                is CloudResult.Failure -> {
+                    refreshUpdateStatus()
+                    if (showAsManual) {
+                        showErrorDialog(
+                            "检查更新失败",
+                            "${result.message}\n\n请确认仓库 github.com/nekomi66/GripSense 已设为公开。"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showUpdateDialog(update: ReleaseUpdate) {
+        val message: CharSequence = buildString {
+            append("当前版本 v${currentVersionName()}\n")
+            append("最新版本 v${displayVersion(update)}")
+            if (update.versionCode > 0L) append("（versionCode ${update.versionCode}）")
+            if (update.sizeBytes > 0L) {
+                append("\n安装包大小：")
+                append(String.format(Locale.getDefault(), "%.1f MB", update.sizeBytes / 1048576.0))
+            }
+            append("\n")
+            if (!update.sha256.isNullOrBlank()) append("安装前会校验 SHA-256。\n")
+            append("\n")
+            append(update.notes.ifBlank { "本次更新包含界面优化与问题修复。" }.trim())
+        }
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle("发现新版本 v${displayVersion(update)}")
+            .setMessage(message)
+            .setPositiveButton("下载并安装") { _, _ -> requestUpdateDownload(update) }
+            .setNegativeButton("稍后", null)
+        if (update.htmlUrl.isNotBlank()) {
+            builder.setNeutralButton("打开发布页") { _, _ -> openWeb(update.htmlUrl) }
+        }
+        builder.show()
+    }
+
+    private fun displayVersion(update: ReleaseUpdate): String {
+        return update.tagName.removePrefix("v").ifBlank { update.versionName }
+    }
+
+    private fun requestUpdateDownload(update: ReleaseUpdate) {
+        if (prefs.pendingUpdateDownloadId > 0L) {
+            handlePendingUpdateDownload(silent = false)
+            return
+        }
+        if (!UpdateInstaller.canInstall(this)) {
+            pendingUpdateToDownload = update
+            Toast.makeText(this, "请允许「安装未知应用」，授权后会自动继续下载", Toast.LENGTH_LONG).show()
+            try {
+                installPermissionLauncher.launch(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Throwable) {
+                UpdateInstaller.openInstallPermissionSettings(this)
+            }
+            return
+        }
+        startUpdateDownload(update)
+    }
+
+    private fun startUpdateDownload(update: ReleaseUpdate) {
+        val ticket = UpdateInstaller.enqueue(this, update)
+        if (ticket == null) {
+            showErrorDialog("无法开始下载", "系统下载服务不可用，或 GitHub 下载链接无效。")
+            return
+        }
+        prefs.pendingUpdateDownloadId = ticket.id
+        prefs.pendingUpdateFileName = ticket.fileName
+        prefs.pendingUpdateSha = update.sha256
+        prefs.pendingUpdateVersionCode = update.versionCode
+        Toast.makeText(this, "已开始下载，完成后会拉起系统安装器", Toast.LENGTH_LONG).show()
+    }
+
+    private fun clearPendingUpdateDownload() {
+        updateInstallInFlight = false
+        prefs.pendingUpdateDownloadId = 0L
+        prefs.pendingUpdateFileName = null
+        prefs.pendingUpdateSha = null
+        prefs.pendingUpdateVersionCode = 0L
+    }
+
+    private fun handlePendingUpdateDownload(silent: Boolean) {
+        val id = prefs.pendingUpdateDownloadId
+        if (id <= 0L) return
+        val pendingCode = prefs.pendingUpdateVersionCode
+        if (pendingCode > 0L && pendingCode <= currentVersionCode()) {
+            clearPendingUpdateDownload()
+            return
+        }
+        val snapshot = UpdateInstaller.query(this, id)
+        if (snapshot == null) {
+            if (!silent) Toast.makeText(this, "更新下载记录已失效，请重新检查更新", Toast.LENGTH_SHORT).show()
+            clearPendingUpdateDownload()
+            return
+        }
+        when (snapshot.status) {
+            DownloadManager.STATUS_SUCCESSFUL -> {
+                if (updateInstallInFlight) return
+                updateInstallInFlight = true
+                val fileName = prefs.pendingUpdateFileName
+                if (fileName.isNullOrBlank()) {
+                    clearPendingUpdateDownload()
+                    return
+                }
+                val file = UpdateInstaller.downloadedFile(this, fileName)
+                if (file == null) {
+                    if (!silent) showErrorDialog("更新包不存在", "下载已完成但文件不可访问，请重新检查更新。")
+                    clearPendingUpdateDownload()
+                    return
+                }
+                val sha = prefs.pendingUpdateSha
+                if (!silent) Toast.makeText(this, "正在校验更新包…", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val ok = UpdateInstaller.verifySha256(file, sha)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (!ok) {
+                            file.delete()
+                            clearPendingUpdateDownload()
+                            if (!silent) {
+                                showErrorDialog("更新包校验失败", "SHA-256 与 Release 声明不一致，已删除安装包，请稍后重试。")
+                            }
+                            return@runOnUiThread
+                        }
+                        if (!UpdateInstaller.canInstall(this)) {
+                            clearPendingUpdateDownload()
+                            if (!silent) {
+                                Toast.makeText(
+                                    this,
+                                    "安装包已下载，请允许安装未知应用后再检查一次更新",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            UpdateInstaller.openInstallPermissionSettings(this)
+                            return@runOnUiThread
+                        }
+                        clearPendingUpdateDownload()
+                        if (!UpdateInstaller.install(this, file)) {
+                            if (!silent) {
+                                showErrorDialog(
+                                    "无法打开安装器",
+                                    "系统未找到可用的 APK 安装器，请到文件管理器手动安装：${file.name}"
+                                )
+                            }
+                        }
+                    }
+                }.start()
+            }
+            DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING -> {
+                if (!silent) {
+                    val pct = if (snapshot.totalBytes > 0L) {
+                        (snapshot.downloadedBytes * 100L / snapshot.totalBytes).toInt()
+                    } else {
+                        -1
+                    }
+                    Toast.makeText(
+                        this,
+                        if (pct >= 0) "更新包下载中 $pct%" else "更新包下载中…",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            DownloadManager.STATUS_FAILED -> {
+                val reason = snapshot.reason
+                clearPendingUpdateDownload()
+                if (!silent) {
+                    showErrorDialog("更新包下载失败", "下载失败（原因码 $reason），请检查网络后重试。")
+                }
+            }
+        }
+    }
+
+    private fun registerDownloadReceiver() {
+        if (downloadReceiverRegistered) return
+        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(updateDownloadReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(updateDownloadReceiver, filter)
+            }
+            downloadReceiverRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterDownloadReceiver() {
+        if (!downloadReceiverRegistered) return
+        try {
+            unregisterReceiver(updateDownloadReceiver)
+        } catch (_: Throwable) {
+        }
+        downloadReceiverRegistered = false
+    }
+
+    private fun fetchAnnouncements(manual: Boolean) {
+        if (announcementFetchInFlight) {
+            if (manual) {
+                manualAnnouncementQueued = true
+                Toast.makeText(this, "正在拉取公告…", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        announcementFetchInFlight = true
+        CloudCenter.fetchAnnouncements { result ->
+            announcementFetchInFlight = false
+            if (isFinishing || isDestroyed) return@fetchAnnouncements
+            val showAsManual = manual || manualAnnouncementQueued
+            manualAnnouncementQueued = false
+            when (result) {
+                is CloudResult.Success -> {
+                    prefs.cachedAnnouncementsJson = result.value.rawJson
+                    val items = result.value.items
+                    if (showAsManual) {
+                        showAnnouncementList(items, fromCache = false, note = null)
+                    } else {
+                        val unseen = items.filter { it.id !in prefs.seenAnnouncementIds }
+                        if (unseen.isNotEmpty()) showAutoAnnouncements(unseen)
+                    }
+                }
+                is CloudResult.Failure -> {
+                    val cached = prefs.cachedAnnouncementsJson
+                        ?.let { raw -> runCatching { CloudCenter.parseAnnouncements(raw) }.getOrNull() }
+                        .orEmpty()
+                    if (showAsManual) {
+                        if (cached.isNotEmpty()) {
+                            showAnnouncementList(cached, fromCache = true, note = result.message)
+                        } else {
+                            showErrorDialog(
+                                "公告拉取失败",
+                                "${result.message}\n\n请确认仓库已设为公开，或稍后再试。"
+                            )
+                        }
+                    } else if (cached.isNotEmpty()) {
+                        val unseen = cached.filter { it.id !in prefs.seenAnnouncementIds }
+                        if (unseen.isNotEmpty()) showAutoAnnouncements(unseen)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showAutoAnnouncements(items: List<Announcement>) {
+        if (items.isEmpty()) return
+        val firstLink = items.firstOrNull { it.link != null }?.link
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(if (items.size == 1) "云端公告" else "云端公告（${items.size} 条）")
+            .setMessage(formatAnnouncements(items))
+            .setPositiveButton("知道了", null)
+            .setOnDismissListener { markAnnouncementsSeen(items) }
+        if (firstLink != null) {
+            builder.setNeutralButton(items.firstOrNull { it.link == firstLink }?.linkLabel ?: "查看详情") { _, _ ->
+                openWeb(firstLink)
+            }
+        }
+        builder.show()
+    }
+
+    private fun showAnnouncementList(items: List<Announcement>, fromCache: Boolean, note: String?) {
+        if (items.isEmpty()) {
+            showErrorDialog("云端公告", "当前没有公告。")
+            return
+        }
+        val prefix = buildString {
+            if (fromCache) {
+                append("网络不可用，以下为上次缓存的公告。\n")
+                if (!note.isNullOrBlank()) append("（$note）\n")
+                append("\n")
+            }
+        }
+        val message: CharSequence = if (prefix.isEmpty()) {
+            formatAnnouncements(items)
+        } else {
+            SpannableStringBuilder(prefix).append(formatAnnouncements(items))
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("云端公告")
+            .setMessage(message)
+            .setPositiveButton("关闭", null)
+            .setOnDismissListener { markAnnouncementsSeen(items) }
+            .show()
+    }
+
+    private fun markAnnouncementsSeen(items: List<Announcement>) {
+        val seen = prefs.seenAnnouncementIds
+        seen.addAll(items.map { it.id })
+        prefs.seenAnnouncementIds = seen
+    }
+
+    private fun formatAnnouncements(items: List<Announcement>): CharSequence {
+        val builder = SpannableStringBuilder()
+        items.forEachIndexed { index, item ->
+            if (index > 0) builder.append("\n\n")
+            val level = when (item.level) {
+                "important" -> "重要"
+                "warning" -> "提醒"
+                "success" -> "更新"
+                else -> ""
+            }
+            if (level.isNotEmpty()) builder.append("【$level】")
+            val titleStart = builder.length
+            builder.append(item.title)
+            builder.setSpan(
+                StyleSpan(android.graphics.Typeface.BOLD),
+                titleStart,
+                builder.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            if (item.publishedAt.isNotBlank()) {
+                builder.append("\n")
+                builder.append(item.publishedAt.take(10))
+            }
+            if (item.content.isNotBlank()) {
+                builder.append("\n\n")
+                builder.append(item.content)
+            }
+            if (item.link != null) {
+                builder.append("\n")
+                builder.append(item.linkLabel ?: "查看详情")
+                builder.append("：")
+                builder.append(item.link)
+            }
+        }
+        return builder
+    }
+
+    private fun openWeb(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Throwable) {
+            Toast.makeText(this, "无法打开链接：$url", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showErrorDialog(title: String, message: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("关闭", null)
+            .show()
+    }
+
+    private fun showLiteratureDialog() {
+        val text = getString(R.string.literature_list)
+        val spannable = android.text.SpannableString(text)
+        val doiRegex = Regex("""DOI:(10\.\S+)""")
+        for (m in doiRegex.findAll(text)) {
+            val doi = m.groupValues[1].trimEnd('.', ',', ')')
+            spannable.setSpan(
+                android.text.style.URLSpan("https://doi.org/$doi"),
+                m.range.first,
+                m.range.last + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        val textView = TextView(this).apply {
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            textSize = 13.5f
+            setLineSpacing(0f, 1.35f)
+            setPadding(dp(20f), dp(10f), dp(20f), dp(10f))
+            this.text = spannable
+            movementMethod = LinkMovementMethod.getInstance()
+            setTextIsSelectable(false)
+        }
+        val scroll = ScrollView(this).apply { addView(textView) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("引用资料与论文")
+            .setView(scroll)
+            .setPositiveButton("关闭", null)
+            .show()
+    }
+
+    private fun showPhoneActionDiagnostics() {
+        val textView = TextView(this).apply {
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12f
+            setLineSpacing(0f, 1.3f)
+            setPadding(dp(20f), dp(10f), dp(20f), dp(10f))
+            text = CallRuntime.phoneActionDiagnostics()
+        }
+        val scroll = ScrollView(this).apply { addView(textView) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("电话接听 / 拒接自检")
+            .setView(scroll)
+            .setPositiveButton("关闭", null)
+            .show()
+    }
+
     private val shizukuUiRefreshRunnable = object : Runnable {
         override fun run() {
             refreshShizukuHeader(forceDetailRefresh = false)
@@ -913,4 +1588,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val mainHandlerShizuku = android.os.Handler(android.os.Looper.getMainLooper())
+
+    companion object {
+        private const val KEY_SELECTED_PAGE = "gripsense_selected_page"
+    }
 }

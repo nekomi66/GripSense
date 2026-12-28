@@ -38,6 +38,7 @@ import com.gripsense.caller.extract.ContactEnricher
 import com.gripsense.caller.filter.ForegroundBlacklistFilter
 import com.gripsense.caller.ipc.TouchFeatureSnapshot
 import com.gripsense.caller.overlay.OverlayWindowController
+import com.gripsense.caller.permission.PermissionHealthChecker
 import com.gripsense.caller.service.CallOverlayService
 import com.gripsense.caller.service.IncomingNotificationListenerService
 import com.gripsense.caller.shizuku.ShizukuManager
@@ -428,6 +429,13 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         mainHandler.post {
             if (!initialized) return@post
             ongoingCallNotifMap.remove(notificationKey)
+            // 正在核验我们刚发出的接听/挂断指令时，原通知消失属于预期现象（挂断/接听后通知撤销）。
+            // 此时不能取消核验任务，否则会把“成功”误报成“未生效”，也会丢失通道诊断。
+            val pendingRemoved = stack.findByNotificationKey(notificationKey)
+            if (pendingRemoved != null && pendingActionSessionId == pendingRemoved.sessionId) {
+                OverlayEventBus.post("原来电通知已变化，正在核对通话状态…")
+                return@post
+            }
             val removed = stack.removeByNotificationKey(notificationKey) ?: return@post
 
             val displayed = overlayController.currentDisplayedSession()
@@ -435,11 +443,6 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                 (displayed.notificationKey == notificationKey || displayed.sessionId == removed.sessionId)
 
             if (isDisplayingRemoved) {
-                // 若正在执行接听/挂断核验，由核验循环自己完成收尾（避免双路同时 remove/dismiss 竞争）
-                if (pendingActionSessionId == removed.sessionId) {
-                    pendingActionJob?.cancel()
-                    pendingActionSessionId = null
-                }
                 val next = stack.nextDisplaySession()
                 if (next != null) {
                     showRealSession(next, isNewArrival = false)
@@ -1014,9 +1017,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
             val attempt = withContext(Dispatchers.IO) { actionExecutor.executeStep(session, isAnswer, step) }
             OverlayEventBus.post("正在$label：尝试「${attempt.channelLabel}」...")
+            triedChannels.add("${attempt.channelLabel}${if (attempt.dispatched) "" else "（未能发送）"}")
 
             if (attempt.dispatched) {
-                triedChannels.add(attempt.channelLabel)
                 // 最多等待约 2.1s 观察真实状态变化（每 700ms 查一次）
                 repeat(3) {
                     delay(700L)
@@ -1038,7 +1041,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         // 所有通道均未确认生效：绝不收起面板，保留给用户重试或下拉系统横幅，并给出明确诊断
         pendingActionSessionId = null
         HapticUtil.declineDouble(appContext)
-        val hint = buildFailureDiagnostic(session, isAnswer)
+        val hint = buildFailureDiagnostic(session, isAnswer, triedChannels)
         OverlayEventBus.post("【${label}未生效】侧边面板已保留。$hint")
     }
 
@@ -1073,28 +1076,48 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         if (session.isCarrierCall && cs != -1) {
             if (isAnswer && cs == TelephonyManager.CALL_STATE_OFFHOOK) return VerifyState.REACHED
             if (!isAnswer && cs == TelephonyManager.CALL_STATE_IDLE) return VerifyState.REACHED
-            // 运营商电话状态已知且未达目标：再看通知
         }
 
         val stillRinging = isNotificationStillRinging(session)
-        if (stillRinging != null) {
-            if (!stillRinging) {
-                // 原响铃通知消失：接听成功或对方挂断/自己拒接成功；若电话 IDLE 且是挂断动作也确认
-                if (!isAnswer || cs == TelephonyManager.CALL_STATE_OFFHOOK || !session.isCarrierCall) {
-                    return VerifyState.REACHED
+        return when (stillRinging) {
+            false -> {
+                // 原响铃通知消失或已变成通话中常驻通知。
+                when {
+                    !isAnswer -> VerifyState.REACHED
+                    !session.isCarrierCall -> VerifyState.REACHED
+                    cs == TelephonyManager.CALL_STATE_OFFHOOK -> VerifyState.REACHED
+                    // 没有 READ_PHONE_STATE 时，用公共 AudioManager 模式做旁证：
+                    // 接听后系统会切到 MODE_IN_CALL；若仍为响铃/普通模式则不能算成功。
+                    cs == -1 && isAudioInCall() -> VerifyState.REACHED
+                    else -> VerifyState.NOT_REACHED
                 }
-                if (isAnswer && cs != -1 && cs != TelephonyManager.CALL_STATE_RINGING) return VerifyState.REACHED
             }
-            // 响铃通知仍存在
-            if (cs == TelephonyManager.CALL_STATE_IDLE && !isAnswer && session.isCarrierCall) {
-                // 电话已 IDLE（挂断生效）只是横幅还没撤：判定挂断已生效
-                return VerifyState.REACHED
+            true -> {
+                if (!isAnswer && session.isCarrierCall && cs == TelephonyManager.CALL_STATE_IDLE) {
+                    VerifyState.REACHED
+                } else {
+                    VerifyState.NOT_REACHED
+                }
             }
-            return VerifyState.NOT_REACHED
+            null -> {
+                // 无法查询通知存活
+                if (cs == -1) {
+                    if (isAnswer && isAudioInCall()) VerifyState.REACHED else VerifyState.UNVERIFIABLE
+                } else {
+                    VerifyState.NOT_REACHED
+                }
+            }
         }
+    }
 
-        // 无法查询通知存活
-        return if (cs == -1) VerifyState.UNVERIFIABLE else VerifyState.NOT_REACHED
+    private fun isAudioInCall(): Boolean {
+        return try {
+            val audio = appContext.getSystemService(android.media.AudioManager::class.java) ?: return false
+            audio.mode == android.media.AudioManager.MODE_IN_CALL ||
+                audio.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun stUnverifiableButDispatched(isAnswer: Boolean, session: CapsuleSession): Boolean {
@@ -1104,20 +1127,102 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
     private fun finishVerifiedAction(session: CapsuleSession, isAnswer: Boolean, message: String) {
         pendingActionSessionId = null
-        if (!isAnswer) actionExecutor.restoreMutedRingIfNeeded()
+        // 无论接听还是挂断，外滑静音过的铃声都应在响铃结束后恢复；接听时同样要恢复。
+        actionExecutor.restoreMutedRingIfNeeded()
         stack.removeById(session.sessionId)
         OverlayEventBus.post(message)
         advanceOrDismissAfterSessionEnd(null)
     }
 
-    private fun buildFailureDiagnostic(session: CapsuleSession, isAnswer: Boolean): String {
+    private fun buildFailureDiagnostic(
+        session: CapsuleSession,
+        isAnswer: Boolean,
+        triedChannels: List<String>
+    ): String {
         val hasPhonePerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
         val shizukuReady = ShizukuManager.isReady()
         return buildString {
             append("已尝试全部可用通道均未确认生效。")
+            if (triedChannels.isNotEmpty()) {
+                append("通道：${triedChannels.joinToString("；")}。")
+            }
+            if (isAnswer && session.acceptActionIntent == null) {
+                append("该通知未提供「接听」按钮动作；")
+            }
+            if (!isAnswer && session.declineActionIntent == null) {
+                append("该通知未提供「拒接/挂断」按钮动作；")
+            }
             if (!hasPhonePerm) append("原因：未授予「接听电话/电话」权限；")
             if (!shizukuReady) append("建议：授予电话权限或连接 Shizuku 后点「一键静默授权」以启用 Shell 兜底挂断/接听；")
             append("顶部系统原生来电横幅未受影响，可下拉手动${if (isAnswer) "接听" else "挂断"}。")
+        }
+    }
+
+    /**
+     * 电话接听/拒接连路自检（实验页展示）。
+     * 只读取权限、监听状态、当前来电通知的动作按钮与可用通道，不修改任何通话或系统设置。
+     */
+    fun phoneActionDiagnostics(): String {
+        if (!initialized) return "运行时尚未初始化，请重新打开应用后再试。"
+        val readGranted = ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+        val answerGranted = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ANSWER_PHONE_CALLS) ==
+            PackageManager.PERMISSION_GRANTED
+        val callGranted = ContextCompat.checkSelfPermission(appContext, Manifest.permission.CALL_PHONE) ==
+            PackageManager.PERMISSION_GRANTED
+        val cs = readCallStateSafe()
+        val stateLabel = when (cs) {
+            TelephonyManager.CALL_STATE_IDLE -> "空闲"
+            TelephonyManager.CALL_STATE_RINGING -> "响铃中"
+            TelephonyManager.CALL_STATE_OFFHOOK -> "通话中"
+            else -> "未知（未授权或无服务）"
+        }
+        val nlsGranted = PermissionHealthChecker.isNotificationListenerEnabled(appContext)
+        var ringingCount = 0
+        var withAccept = 0
+        var withDecline = 0
+        try {
+            val service = IncomingNotificationListenerHolder.activeInstance
+            val active = service?.activeNotifications
+            if (active != null) {
+                for (sbn in active) {
+                    if (!parser.isIncomingRingingNotification(sbn)) continue
+                    ringingCount++
+                    val parsed = parser.parseIncomingSession(sbn, prefs.defaultSide) ?: continue
+                    if (parsed.acceptActionIntent != null) withAccept++
+                    if (parsed.declineActionIntent != null) withDecline++
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        val telecomAvailable = try {
+            appContext.getSystemService(android.telecom.TelecomManager::class.java) != null
+        } catch (_: Throwable) {
+            false
+        }
+        val shizukuReady = ShizukuManager.isReady()
+        return buildString {
+            appendLine("接听 / 拒接通道自检")
+            appendLine("────────────────")
+            appendLine("READ_PHONE_STATE：${if (readGranted) "已授权" else "未授权（无法读通话状态）"}")
+            appendLine("ANSWER_PHONE_CALLS：${if (answerGranted) "已授权" else "未授权（Telecom 接听/挂断不可用）"}")
+            appendLine("CALL_PHONE：${if (callGranted) "已授权" else "未授权"}")
+            appendLine("当前通话状态：$stateLabel")
+            appendLine("TelecomManager：${if (telecomAvailable) "可用" else "不可用"}")
+            appendLine("通知监听：系统${if (nlsGranted) "已授权" else "未授权"} · 服务${if (notificationListenerConnected) "已连接" else "未连接"}")
+            appendLine("当前响铃通知：$ringingCount 条（接听按钮 $withAccept · 拒接按钮 $withDecline）")
+            appendLine("Shizuku 兜底：${if (shizukuReady) "已连接" else "未连接/不可用"}")
+            appendLine()
+            appendLine("真实来电执行顺序")
+            appendLine("接听：通知「接听」→ TelecomManager.acceptRingingCall() → Shizuku")
+            appendLine("拒接：TelecomManager.endCall() → 通知「拒接」→ Shizuku")
+            appendLine("执行后以通话状态 / 原通知变化 / 音频模式核验，失败会保留侧边面板并提示原因。")
+            appendLine()
+            appendLine("提示")
+            appendLine("· 没有正在响铃的真实来电时，无法模拟真正接通；")
+            appendLine("  可在「实验」页发送测试来电横幅，验证侧边胶囊的按钮链路。")
+            appendLine("· 微信等 VoIP 应用若通知里没有接听/拒接按钮，")
+            appendLine("  只能打开应用手动操作，这是应用自身限制。")
         }
     }
 

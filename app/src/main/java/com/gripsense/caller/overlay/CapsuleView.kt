@@ -213,9 +213,12 @@ class CapsuleView(
         val shownTitle = session.displayTitle(redact)
         val shownSubtitle = session.displaySubtitle(redact)
 
+        // 胶囊只有 64–74dp 宽，文字必须按真实可用宽度收缩，否则头像 + 标题 + 来源图标会横向溢出胶囊。
+        val innerWidth = bodyWidth - ScreenMetricsUtil.dp(context, 8f)
+        val avatarReserved = ScreenMetricsUtil.dp(context, 16f)
+        tvTitle.maxWidth = (innerWidth - avatarReserved).coerceAtLeast(ScreenMetricsUtil.dp(context, 22f))
         tvTitle.textSize = if (session.isSimulated || !redact) session.titleSp else 11.5f
         tvTitle.text = shownTitle
-        tvTitle.maxWidth = ScreenMetricsUtil.dp(context, if (layoutModeB) 50f else 58f)
         tvTitle.isSelected = true
 
         tvCloneBadge.visibility = if (session.isClone) View.VISIBLE else View.GONE
@@ -226,6 +229,10 @@ class CapsuleView(
         } else {
             ivSourceIcon.visibility = View.GONE
         }
+        var subtitleReserved = 0
+        if (ivSourceIcon.visibility == View.VISIBLE) subtitleReserved += ScreenMetricsUtil.dp(context, 12f)
+        if (tvCloneBadge.visibility == View.VISIBLE) subtitleReserved += ScreenMetricsUtil.dp(context, 20f)
+        tvSubtitle.maxWidth = (innerWidth - subtitleReserved).coerceAtLeast(ScreenMetricsUtil.dp(context, 22f))
 
         if (session.isVideo && !redact) {
             val span = SpannableString(shownSubtitle)
@@ -331,7 +338,7 @@ class CapsuleView(
                 buildInitialAvatar(
                     session.avatarLabel,
                     session.avatarColor,
-                    ScreenMetricsUtil.dp(context, 16f)
+                    ScreenMetricsUtil.dp(context, 14f)
                 )
             )
         } else {

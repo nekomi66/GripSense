@@ -3,11 +3,11 @@
     <!-- Apple HIG + Material Design 3 Tonal Palette (Dark) -->
     <color name="bg_page">#000000</color>
     <color name="card_bg">#1C1C1E</color>
-    <color name="card_stroke">#1FFFFFFF</color>
-    <color name="surface_container">#121214</color>
-    <color name="surface_container_low">#18181B</color>
-    <color name="surface_container_high">#26262A</color>
-    <color name="surface_container_highest">#323236</color>
+    <color name="card_stroke">#00000000</color>
+    <color name="surface_container">#2A2A2D</color>
+    <color name="surface_container_low">#222225</color>
+    <color name="surface_container_high">#323236</color>
+    <color name="surface_container_highest">#3A3A3E</color>
 
     <color name="text_primary">#FFFFFF</color>
     <color name="text_secondary">#99EBEBF5</color>
@@ -23,7 +23,7 @@
 
     <color name="segment_bg">#2C2C2E</color>
     <color name="segment_selected">#636366</color>
-    <color name="secondary_btn_bg">#262830</color>
+    <color name="secondary_btn_bg">#1B2C44</color>
     <color name="hairline">#38383A</color>
     <color name="brand_green">#0A84FF</color>
     <color name="brand_tint_bg">#142B4A</color>
@@ -34,9 +34,9 @@
     <color name="header_start">#1C1C1E</color>
     <color name="header_center">#1C1C1E</color>
     <color name="header_end">#1C1C1E</color>
-    <color name="status_bar_color">#000000</color>
-    <color name="nav_bar_color">#000000</color>
-    <color name="pill_bg">#262830</color>
+    <color name="status_bar_color">#00000000</color>
+    <color name="nav_bar_color">#00000000</color>
+    <color name="pill_bg">#1B2C44</color>
     <color name="pill_text">#78BAFF</color>
     <color name="cal_pad_bg">#16345C</color>
 </resources>

@@ -215,6 +215,61 @@ class PrefsRepository(context: Context) {
             prefs.edit().putBoolean(KEY_CALIBRATION_DONE, value).apply()
         }
 
+    // ==================== 云端更新与公告 ====================
+
+    /** 上次成功/尝试检查更新的时间（毫秒）。 */
+    var lastUpdateCheckAt: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, value).apply()
+        }
+
+    /** 最近一次发现的可用更新（ReleaseUpdate JSON），用于下次启动直接展示横幅。 */
+    var cachedUpdateJson: String?
+        get() = prefs.getString(KEY_CACHED_UPDATE, null)
+        set(value) {
+            prefs.edit().putString(KEY_CACHED_UPDATE, value).apply()
+        }
+
+    /** 已看过的公告 ID 集合。 */
+    var seenAnnouncementIds: MutableSet<String>
+        get() = HashSet(prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, emptySet()) ?: emptySet())
+        set(value) {
+            val keep = value.toList().takeLast(300).toSet()
+            prefs.edit().putStringSet(KEY_SEEN_ANNOUNCEMENTS, keep).apply()
+        }
+
+    /** 最近一次拉到的公告原文，网络不可用时用于离线回显。 */
+    var cachedAnnouncementsJson: String?
+        get() = prefs.getString(KEY_CACHED_ANNOUNCEMENTS, null)
+        set(value) {
+            prefs.edit().putString(KEY_CACHED_ANNOUNCEMENTS, value).apply()
+        }
+
+    var pendingUpdateDownloadId: Long
+        get() = prefs.getLong(KEY_PENDING_DOWNLOAD_ID, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_PENDING_DOWNLOAD_ID, value).apply()
+        }
+
+    var pendingUpdateFileName: String?
+        get() = prefs.getString(KEY_PENDING_DOWNLOAD_FILE, null)
+        set(value) {
+            prefs.edit().putString(KEY_PENDING_DOWNLOAD_FILE, value).apply()
+        }
+
+    var pendingUpdateSha: String?
+        get() = prefs.getString(KEY_PENDING_DOWNLOAD_SHA, null)
+        set(value) {
+            prefs.edit().putString(KEY_PENDING_DOWNLOAD_SHA, value).apply()
+        }
+
+    var pendingUpdateVersionCode: Long
+        get() = prefs.getLong(KEY_PENDING_DOWNLOAD_VERSION_CODE, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_PENDING_DOWNLOAD_VERSION_CODE, value).apply()
+        }
+
     fun hotYRatio(side: HandSide): Float {
         val key = if (side.isLeft) KEY_LEFT_HOT_Y else KEY_RIGHT_HOT_Y
         return ScreenMetricsUtil.clampTargetRatio(prefs.getFloat(key, DEFAULT_HOT_Y_RATIO))
@@ -278,6 +333,14 @@ class PrefsRepository(context: Context) {
         private const val KEY_ALGO_MODEL_VERSION = "algo_model_version"
         private const val CURRENT_ALGO_MODEL_VERSION = 9
         private const val DEFAULT_HOT_Y_RATIO = 0.62f
+        private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
+        private const val KEY_CACHED_UPDATE = "cached_update_json"
+        private const val KEY_SEEN_ANNOUNCEMENTS = "seen_announcement_ids"
+        private const val KEY_CACHED_ANNOUNCEMENTS = "cached_announcements_json"
+        private const val KEY_PENDING_DOWNLOAD_ID = "pending_update_download_id"
+        private const val KEY_PENDING_DOWNLOAD_FILE = "pending_update_download_file"
+        private const val KEY_PENDING_DOWNLOAD_SHA = "pending_update_download_sha"
+        private const val KEY_PENDING_DOWNLOAD_VERSION_CODE = "pending_update_download_version_code"
         const val SELF_LEARN_WEIGHT = 0.15f
     }
 }

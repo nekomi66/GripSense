@@ -135,25 +135,13 @@ class GripVisualizerView @JvmOverloads constructor(
         // 2. 右侧实时信息面板
         val infoLeft = phoneRect.right + 18f * dp
         val infoRight = w - 4f * dp
-
-        // 顶部状态标签 + 大标题
-        val handText = when {
-            standby -> "待机（未判定）"
-            unlearnedFallback -> "握姿待识别"
-            isLeft -> "左手握持"
-            else -> "右手握持"
-        }
-        paint.style = Paint.Style.FILL
-        paint.textAlign = Paint.Align.LEFT
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        paint.textSize = 18.5f * dp
-        paint.color = if (unlearnedFallback || standby) textSecondary else textPrimary
-        canvas.drawText(handText, infoLeft, phoneTop + 21f * dp, paint)
+        val infoWidth = (infoRight - infoLeft).coerceAtLeast(40f * dp)
 
         // 右上角证据等级胶囊（如「触控·强」「握姿·稳」「未学习」）
         val badgeText = if (unlearnedFallback) "未学习" else state.tierLabel
-        paint.textSize = 11f * dp
+        paint.style = Paint.Style.FILL
         paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        paint.textSize = 11f * dp
         val badgeTw = paint.measureText(badgeText)
         val badgeW = badgeTw + 16f * dp
         val badgeH = 22f * dp
@@ -164,6 +152,20 @@ class GripVisualizerView @JvmOverloads constructor(
         paint.textAlign = Paint.Align.CENTER
         canvas.drawText(badgeText, rect.centerX(), rect.centerY() + 4f * dp, paint)
 
+        // 顶部状态标题（与右侧 badge 共用一行，按剩余宽度自动省略）
+        val handText = when {
+            standby -> "待机（未判定）"
+            unlearnedFallback -> "握姿待识别"
+            isLeft -> "左手握持"
+            else -> "右手握持"
+        }
+        paint.textAlign = Paint.Align.LEFT
+        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        paint.textSize = 18.5f * dp
+        paint.color = if (unlearnedFallback || standby) textSecondary else textPrimary
+        val titleMaxWidth = (infoWidth - badgeW - 8f * dp).coerceAtLeast(28f * dp)
+        canvas.drawText(fitText(handText, paint, titleMaxWidth), infoLeft, phoneTop + 21f * dp, paint)
+
         // 第二行：握持位置高度与来源（直接回答“右手握到的地方”）
         val pct = (animY * 100f).roundToInt()
         paint.textAlign = Paint.Align.LEFT
@@ -171,14 +173,14 @@ class GripVisualizerView @JvmOverloads constructor(
         paint.textSize = 12.5f * dp
         paint.color = textSecondary
         val posLine = "握持位置：${state.gripZoneLabel} $pct% · ${state.gripSourceTag}"
-        canvas.drawText(posLine, infoLeft, phoneTop + 42f * dp, paint)
+        canvas.drawText(fitText(posLine, paint, infoWidth), infoLeft, phoneTop + 42f * dp, paint)
 
         // 第三行：姿态角与换手次数
         val rollInt = state.rollDeg.roundToInt()
         val pitchInt = state.pitchDeg.roundToInt()
         val metaLine = "滚转 ${if (rollInt >= 0) "+$rollInt" else "$rollInt"}°  ·  倾角 ${pitchInt}°  ·  换手 ${state.handoffCount} 次"
         paint.textSize = 11.5f * dp
-        canvas.drawText(metaLine, infoLeft, phoneTop + 60f * dp, paint)
+        canvas.drawText(fitText(metaLine, paint, infoWidth), infoLeft, phoneTop + 60f * dp, paint)
 
         // 底部 S 方向平衡条（-1.0 左 <-> 0 <-> +1.0 右）
         val barTop = phoneTop + 74f * dp
@@ -242,6 +244,18 @@ class GripVisualizerView @JvmOverloads constructor(
         paint.textAlign = Paint.Align.LEFT
         paint.textSize = 11f * dp
         paint.color = if (confPct >= 30 && !standby && !unlearnedFallback) accentColor else textSecondary
-        canvas.drawText(confLabel, infoLeft, barTop + barH + 30f * dp, paint)
+        canvas.drawText(fitText(confLabel, paint, infoWidth), infoLeft, barTop + barH + 30f * dp, paint)
+    }
+
+    /** 将过长文字裁成带省略号的单行，保证右侧信息栏永远不会越界压到 left/right 之外。 */
+    private fun fitText(text: String, paint: Paint, maxWidth: Float): String {
+        if (maxWidth <= 0f) return ""
+        if (paint.measureText(text) <= maxWidth) return text
+        val ellipsis = "…"
+        var end = text.length
+        while (end > 0 && paint.measureText(text, 0, end) + paint.measureText(ellipsis) > maxWidth) {
+            end--
+        }
+        return if (end <= 0) ellipsis else text.substring(0, end) + ellipsis
     }
 }
