@@ -44,7 +44,7 @@
                 android:paddingTop="4dp"
                 android:paddingEnd="10dp"
                 android:paddingBottom="4dp"
-                android:text="v20 · Apple 风格"
+                android:text="v21 · Apple 风格"
                 android:textColor="@color/apple_blue"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
@@ -70,10 +70,10 @@
             android:orientation="horizontal"
             android:padding="3dp">
 
-            <TextView android:id="@+id/tabHome" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:gravity="center" android:text="首页" android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold" />
-            <TextView android:id="@+id/tabCalib" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:gravity="center" android:text="校准" android:textColor="@color/text_secondary" android:textSize="15sp" />
-            <TextView android:id="@+id/tabSettings" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:gravity="center" android:text="设置" android:textColor="@color/text_secondary" android:textSize="15sp" />
-            <TextView android:id="@+id/tabAbout" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:gravity="center" android:text="关于" android:textColor="@color/text_secondary" android:textSize="15sp" />
+            <TextView android:id="@+id/tabHome" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:gravity="center" android:text="首页" android:textColor="@color/text_primary" android:textSize="13sp" android:textStyle="bold" android:background="@drawable/bg_segment_selected" />
+            <TextView android:id="@+id/tabCalib" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:gravity="center" android:text="校准" android:textColor="@color/text_secondary" android:textSize="13sp" />
+            <TextView android:id="@+id/tabSettings" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:gravity="center" android:text="设置" android:textColor="@color/text_secondary" android:textSize="13sp" />
+            <TextView android:id="@+id/tabAbout" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:gravity="center" android:text="关于" android:textColor="@color/text_secondary" android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -191,6 +191,7 @@
 
                 <TextView
                     android:id="@+id/tvLiveTelemetry"
+                    android:visibility="gone"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"

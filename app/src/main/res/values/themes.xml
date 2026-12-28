@@ -1,14 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.GripSenseCaller" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/apple_blue</item>
-        <item name="colorOnPrimary">@android:color/white</item>
-        <item name="colorPrimaryContainer">@color/apple_blue_container</item>
-        <item name="colorOnPrimaryContainer">@color/apple_blue_on_container</item>
-        <item name="colorSecondary">@color/apple_green</item>
-        <item name="colorOnSecondary">@android:color/white</item>
-        <item name="colorSecondaryContainer">@color/secondary_btn_bg</item>
-        <item name="colorOnSecondaryContainer">@color/apple_blue</item>
+    <style name="Theme.GripSenseCaller" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
         <item name="colorSurface">@color/bg_page</item>
         <item name="colorOnSurface">@color/text_primary</item>
         <item name="colorOnSurfaceVariant">@color/text_secondary</item>
@@ -40,7 +32,7 @@
         <item name="cardCornerRadius">12dp</item>
         <item name="cardElevation">0dp</item>
         <item name="strokeColor">@color/card_stroke</item>
-        <item name="strokeWidth">0.5dp</item>
+        <item name="strokeWidth">0dp</item>
     </style>
 
     <style name="GripPrimaryButton" parent="Widget.Material3.Button">
@@ -49,7 +41,7 @@
         <item name="android:insetBottom">0dp</item>
         <item name="android:textSize">16sp</item>
         <item name="android:letterSpacing">0</item>
-        <item name="backgroundTint">@color/apple_blue</item>
+        
         <item name="android:textColor">@android:color/white</item>
     </style>
 
@@ -60,6 +52,6 @@
         <item name="android:textSize">16sp</item>
         <item name="android:letterSpacing">0</item>
         <item name="backgroundTint">@color/secondary_btn_bg</item>
-        <item name="android:textColor">@color/apple_blue</item>
+        
     </style>
 </resources>
