@@ -46,8 +46,11 @@ class ImuOnDemandSampler(
 
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            // 使用传感器硬件时间戳（elapsedRealtimeNanos 基准）计算积分 dt 与窗口时序，避免回调线程批量派发造成 dt 抖动
-            val sensorMs = if (event.timestamp > 0L) event.timestamp / 1_000_000L else SystemClock.elapsedRealtime()
+            // 必须用系统时钟（v17 真机修复）：部分机型（华为 P40 实测）传感器硬件时间戳
+            // 基准与 elapsedRealtime 不一致，用 event.timestamp 算出的 sensorAge 巨大，
+            // 融合层误判传感器停滞、握姿证据永远弃权（校准了也一直“待识别”）。
+            // 校准向导一直用 elapsedRealtime 所以校准能成功；运行时统一同一时钟。
+            val sensorMs = SystemClock.elapsedRealtime()
             when (event.sensor.type) {
                 Sensor.TYPE_ACCELEROMETER -> {
                     model.onAccelerometer(event.values[0], event.values[1], event.values[2], sensorMs, event.timestamp)
