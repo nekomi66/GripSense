@@ -144,7 +144,7 @@ class CapsuleView(
             val hPad = ScreenMetricsUtil.dp(context, 4f)
             val vPad = context.resources.getDimensionPixelSize(R.dimen.capsule_top_bottom_pad)
             setPadding(hPad, vPad, hPad, vPad)
-            elevation = ScreenMetricsUtil.dp(context, 10f).toFloat()
+            elevation = 0f
         }
 
         val bodyLp = LayoutParams(bodyWidth, LayoutParams.WRAP_CONTENT)

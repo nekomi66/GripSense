@@ -231,6 +231,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnOpenRepo).setOnClickListener {
             openWeb("https://github.com/nekomi66/GripSense")
         }
+        findViewById<View>(R.id.btnFeedbackEmail).setOnClickListener {
+            openBugFeedbackEmail()
+        }
         findViewById<View>(R.id.btnLiterature).setOnClickListener {
             showLiteratureDialog()
         }
@@ -2010,6 +2013,37 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Throwable) {
             Toast.makeText(this, "无法打开链接：$url", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openBugFeedbackEmail() {
+        val email = "support@7319520.xyz"
+        val subject = "[GripSense Bug 反馈] v${currentVersionName()} (${Build.MANUFACTURER} ${Build.MODEL})"
+        val body = buildString {
+            appendLine("【出现场景】")
+            appendLine("（例如：锁屏来电 / 后台刷视频来电 / 接听后免提静音挂断 / 校准验证等）")
+            appendLine()
+            appendLine("【复现步骤】")
+            appendLine("1. ")
+            appendLine("2. ")
+            appendLine("3. ")
+            appendLine()
+            appendLine("【实际现象与期望结果】")
+            appendLine()
+            appendLine("【设备与版本信息】")
+            appendLine("应用版本：v${currentVersionName()}")
+            appendLine("设备型号：${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("系统版本：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        }
+        val uri = Uri.parse(
+            "mailto:$email?subject=${Uri.encode(subject)}&body=${Uri.encode(body)}"
+        )
+        try {
+            startActivity(Intent(Intent.ACTION_SENDTO, uri))
+        } catch (_: Throwable) {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("feedback_email", email))
+            Toast.makeText(this, "未找到邮件客户端，已复制反馈邮箱：$email", Toast.LENGTH_LONG).show()
         }
     }
 

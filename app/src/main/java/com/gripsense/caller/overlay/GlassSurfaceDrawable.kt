@@ -398,7 +398,8 @@ class GlassSurfaceDrawable(
             @Suppress("DEPRECATION")
             outline.setConvexPath(path)
         }
-        outline.alpha = maxOf(0.35f, appearance.opacityScale)
+        // 半透明玻璃必须将 outline.alpha 设为 0f，否则 Android RenderThread 会在玻璃正下方渲染整块黑色投影并透射进胶囊内部
+        outline.alpha = 0f
     }
 
     override fun setAlpha(alpha: Int) {

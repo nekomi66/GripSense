@@ -54,47 +54,83 @@ class PosturePrototypeModel {
     val isReady: Boolean
         get() = synchronized(lock) { computeIsReady() }
 
+    private fun crossClassSeparation(): Float {
+        if (leftSamples.isEmpty() || rightSamples.isEmpty()) return 0f
+        val crossL = leftSamples.map { l ->
+            rightSamples.minOf { r -> dist(l.roll, l.pitch, r.roll, r.pitch) }
+        }.average().toFloat()
+        val crossR = rightSamples.map { r ->
+            leftSamples.minOf { l -> dist(r.roll, r.pitch, l.roll, l.pitch) }
+        }.average().toFloat()
+        return (crossL + crossR) * 0.5f
+    }
+
+    /**
+     * 留一法（LOO）1-NN 局部可分率：检查每个样本离「同手最近邻」是否严格近于「对手最近邻」。
+     * 与全局均值方差不同，多场景校准（坐姿/低头/举高/躺姿）即使跨场景倾角跨度大，
+     * 只要每个场景内左右手局部可分，LOO 准确率仍为 100%，不会被误判为未就绪。
+     */
+    private fun leaveOneOutAccuracy(): Float {
+        if (leftSamples.isEmpty() || rightSamples.isEmpty()) return 0f
+        var correct = 0
+        var total = 0
+        for (i in leftSamples.indices) {
+            val s = leftSamples[i]
+            val dOpp = rightSamples.minOf { r -> dist(s.roll, s.pitch, r.roll, r.pitch) }
+            val dSame = if (leftSamples.size >= 2) {
+                var best = Float.MAX_VALUE
+                for (j in leftSamples.indices) {
+                    if (j == i) continue
+                    val d = dist(s.roll, s.pitch, leftSamples[j].roll, leftSamples[j].pitch)
+                    if (d < best) best = d
+                }
+                best
+            } else {
+                0f
+            }
+            if (dOpp >= 0.035f && dOpp > dSame) correct++
+            total++
+        }
+        for (i in rightSamples.indices) {
+            val s = rightSamples[i]
+            val dOpp = leftSamples.minOf { l -> dist(s.roll, s.pitch, l.roll, l.pitch) }
+            val dSame = if (rightSamples.size >= 2) {
+                var best = Float.MAX_VALUE
+                for (j in rightSamples.indices) {
+                    if (j == i) continue
+                    val d = dist(s.roll, s.pitch, rightSamples[j].roll, rightSamples[j].pitch)
+                    if (d < best) best = d
+                }
+                best
+            } else {
+                0f
+            }
+            if (dOpp >= 0.035f && dOpp > dSame) correct++
+            total++
+        }
+        return if (total > 0) correct.toFloat() / total.toFloat() else 0f
+    }
+
     private fun computeIsReady(): Boolean {
         if (leftSamples.isEmpty() || rightSamples.isEmpty()) return false
         val weightsOk = (leftWeight >= 0.25 && rightWeight >= 0.25) || hasExplicitBothLocked()
         if (!weightsOk) return false
-        // 就绪判据采用最近跨类原型距离 + roll 轴类内散布：多仰角/多握姿（如坐姿 + 竖握）
-        // 校准不再被全局质心的 pitch 差误判为“类内散布过大”。
-        val crossL = leftSamples.map { l ->
-            rightSamples.minOf { r -> dist(l.roll, l.pitch, r.roll, r.pitch) }
-        }.average().toFloat()
-        val crossR = rightSamples.map { r ->
-            leftSamples.minOf { l -> dist(r.roll, r.pitch, l.roll, l.pitch) }
-        }.average().toFloat()
-        val separation = (crossL + crossR) * 0.5f
-        val ml = leftSamples.map { it.roll }.average().toFloat()
-        val mr = rightSamples.map { it.roll }.average().toFloat()
-        val withinRollL = leftSamples.map { abs(it.roll - ml) }.average().toFloat()
-        val withinRollR = rightSamples.map { abs(it.roll - mr) }.average().toFloat()
-        return separation >= 0.035f && separation >= 0.9f * (withinRollL + withinRollR)
+        val separation = crossClassSeparation()
+        if (separation < 0.035f) return false
+        return leaveOneOutAccuracy() >= 0.70f
     }
 
     /**
      * 校准质量分 0..100；样本不足返回 -1（界面显示「数据不足」而非假分）。
-     * 依据：双手跨类近邻分离度相对 roll 类内散布的比值——分离越大、散布越小，判手越可靠。
+     * 结合跨类近邻分离度与留一法局部可分率，兼容单场景与多场景校准。
      */
     fun calibrationQuality(): Int = synchronized(lock) {
         if (leftSamples.isEmpty() || rightSamples.isEmpty()) return@synchronized -1
-        val crossL = leftSamples.map { l ->
-            rightSamples.minOf { r -> dist(l.roll, l.pitch, r.roll, r.pitch) }
-        }.average().toFloat()
-        val crossR = rightSamples.map { r ->
-            leftSamples.minOf { l -> dist(r.roll, r.pitch, l.roll, l.pitch) }
-        }.average().toFloat()
-        val separation = (crossL + crossR) * 0.5f
-        val ml = leftSamples.map { it.roll }.average().toFloat()
-        val mr = rightSamples.map { it.roll }.average().toFloat()
-        val within = (leftSamples.map { abs(it.roll - ml) }.average() +
-            rightSamples.map { abs(it.roll - mr) }.average()).toFloat()
-        if (within <= 0f) return@synchronized if (separation >= 0.035f) 100 else 20
-        val ratio = separation / within
-        // ratio≈0.9 为就绪门槛（约 55 分），ratio≥2.5 视为优秀（100 分）
-        ((ratio - 0.2f) / 2.3f * 100f).toInt().coerceIn(5, 100)
+        val separation = crossClassSeparation()
+        val loo = leaveOneOutAccuracy()
+        val sepScore = ((separation - 0.02f) / 0.14f).coerceIn(0f, 1f)
+        val combined = sepScore * 0.55f + loo * 0.45f
+        (combined * 100f).toInt().coerceIn(5, 100)
     }
 
     private fun hasExplicitBothLocked(): Boolean =
@@ -294,11 +330,7 @@ class PosturePrototypeModel {
             val dirRatio = ((dL - dR) / (dL + dR + 0.02f)).coerceIn(-1f, 1f)
             val dir = (dirTan * 0.65f + dirRatio * 0.35f).coerceIn(-1f, 1f)
 
-            val meanLR = leftSamples.map { it.roll }.average().toFloat()
-            val meanRR = rightSamples.map { it.roll }.average().toFloat()
-            val meanLP = leftSamples.map { it.pitch }.average().toFloat()
-            val meanRP = rightSamples.map { it.pitch }.average().toFloat()
-            val separation = dist(meanLR, meanLP, meanRR, meanRP)
+            val separation = crossClassSeparation()
             // 置信度不再设高下限（v9）：旧版 sepQuality/clarity 双双保底 0.55，
             // 方向接近 0（正处两手中间）时置信度仍约 0.3，足以压制触控、误导融合。
             val sepQuality = (separation / 0.09f).coerceIn(0.25f, 1f)

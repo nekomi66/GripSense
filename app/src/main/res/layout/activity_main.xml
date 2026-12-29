@@ -1247,6 +1247,33 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
+                            android:text="问题反馈与 Bug 提交"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:lineSpacingMultiplier="1.25"
+                            android:text="遇到 Bug 可发送邮件至 support@7319520.xyz，请在邮件中注明出现场景、复现步骤与机型系统。"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnFeedbackEmail"
+                            style="@style/GripTonalButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:minHeight="42dp"
+                            android:text="发送 Bug 反馈邮件（support@7319520.xyz）"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
                             android:text="引用资料与论文"
                             android:textColor="@color/text_secondary"
                             android:textSize="12.5sp" />
