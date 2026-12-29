@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.os.Process
 import android.service.notification.StatusBarNotification
 import com.gripsense.caller.statemachine.CapsuleSession
@@ -31,23 +32,82 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class CallNotificationParser(private val context: Context) {
 
+    @Suppress("DEPRECATION")
+    private fun callStyleExtraIntent(n: Notification, key: String): PendingIntent? {
+        if (Build.VERSION.SDK_INT < 31) return null
+        val extras = n.extras ?: return null
+        return try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                extras.getParcelable(key, PendingIntent::class.java)
+            } else {
+                extras.getParcelable(key) as? PendingIntent
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun isCallStyleNotification(n: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < 31) return false
+        val tpl = n.extras?.getString(Notification.EXTRA_TEMPLATE) ?: return false
+        return tpl.contains("CallStyle", ignoreCase = true)
+    }
+
+    private fun isOngoingText(n: Notification): Boolean {
+        val title = extractExtraText(n, Notification.EXTRA_TITLE)
+        val text = extractExtraText(n, Notification.EXTRA_TEXT)
+        val hint = "$title $text"
+        return hint.contains("通话中") || hint.contains("正在通话") ||
+            hint.contains("通话时长") || hint.contains("on a call", ignoreCase = true)
+    }
+
+    private fun isDialingOrOutgoingText(hint: String): Boolean {
+        return hint.contains("正在拨打") || hint.contains("呼叫中") ||
+            hint.contains("dialing", ignoreCase = true) ||
+            hint.contains("calling", ignoreCase = true)
+    }
 
     /**
-     * 无文字纯图标 Action 的位置兜底：运营商通话/带 FSI 且至少 2 个按钮时，首个为接听、末个为挂断（Android 电话通知惯例）。
+     * 无文字纯图标 Action 的位置兜底：
+     * - 不再因 FLAG_ONGOING_EVENT 拒绝（真实来电横幅普遍带该标志），改为以非“通话中”文案兜底；
+     * - API 31+ CallStyle 按钮顺序为 [拒接, 接听]，不假设 index 0 为接听。
      */
     private fun fallbackCarrierAcceptAction(n: Notification, pkg: String): Notification.Action? {
         val actions = n.actions ?: return null
         if (actions.size < 2) return null
-        if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return null
+        if (isOngoingText(n)) return null
         if (!isCarrierPackage(pkg) && n.category != Notification.CATEGORY_CALL && n.fullScreenIntent == null) return null
-        return actions.firstOrNull { it.actionIntent != null }
+        return if (isCallStyleNotification(n)) {
+            actions.lastOrNull { it.actionIntent != null }
+        } else {
+            actions.firstOrNull { it.actionIntent != null }
+        }
     }
 
     private fun fallbackCarrierDeclineAction(n: Notification, pkg: String, resolvedAccept: Notification.Action?): Notification.Action? {
         val actions = n.actions ?: return null
         if (actions.size < 2) return null
         if (!isCarrierPackage(pkg) && n.category != Notification.CATEGORY_CALL && n.fullScreenIntent == null) return null
-        return actions.lastOrNull { it.actionIntent != null && it != resolvedAccept }
+        return if (isCallStyleNotification(n)) {
+            actions.firstOrNull { it.actionIntent != null && it != resolvedAccept }
+        } else {
+            actions.lastOrNull { it.actionIntent != null && it != resolvedAccept }
+        }
+    }
+
+    fun resolveAcceptIntent(n: Notification, pkg: String): PendingIntent? {
+        if (Build.VERSION.SDK_INT >= 31) {
+            callStyleExtraIntent(n, Notification.EXTRA_ANSWER_INTENT)?.let { return it }
+        }
+        return (findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, pkg))?.actionIntent
+    }
+
+    fun resolveDeclineIntent(n: Notification, pkg: String, resolvedAcceptAction: Notification.Action? = null): PendingIntent? {
+        if (Build.VERSION.SDK_INT >= 31) {
+            callStyleExtraIntent(n, Notification.EXTRA_DECLINE_INTENT)?.let { return it }
+            callStyleExtraIntent(n, Notification.EXTRA_HANG_UP_INTENT)?.let { return it }
+        }
+        return (findDeclineAction(n) ?: fallbackCarrierDeclineAction(n, pkg, resolvedAcceptAction))?.actionIntent
     }
 
     companion object {
@@ -70,7 +130,7 @@ class CallNotificationParser(private val context: Context) {
         )
 
         private val DECLINE_KEYWORDS = listOf(
-            "挂断", "拒接", "拒绝", "结束通话", "decline", "reject",
+            "挂断", "挂机", "拒接", "拒绝", "结束通话", "结束", "decline", "reject",
             "hang up", "hangup", "end call", "end_call"
         )
         private val ACCEPT_KEYWORDS = listOf("接听", "接受", "应答", "accept", "answer")
@@ -110,18 +170,25 @@ class CallNotificationParser(private val context: Context) {
      * 判断是否为响铃中的来电通知。
      */
     fun isIncomingRingingNotification(sbn: StatusBarNotification): Boolean {
-        if (sbn.packageName == context.packageName && !com.gripsense.caller.debug.CallSimulator.isTestCallNotification(sbn.notification)) return false
+        val isTestCall = com.gripsense.caller.debug.CallSimulator.isTestCallNotification(sbn.notification)
+        if (sbn.packageName == context.packageName && !isTestCall) return false
         val n = sbn.notification ?: return false
         if (isMissedOrVoicemailNotification(n)) return false
         if (isOngoingInCallOnly(n, sbn.packageName)) return false
 
-        val accept = findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, sbn.packageName)
-        if (accept != null) return true
-
         val categoryCall = n.category == Notification.CATEGORY_CALL
         val fsi = n.fullScreenIntent != null
-        val decline = findDeclineAction(n) != null
-        val knownPkg = KNOWN_CALL_PACKAGES.contains(sbn.packageName) || isCarrierPackage(sbn.packageName)
+        val knownPkg = KNOWN_CALL_PACKAGES.contains(sbn.packageName) || isCarrierPackage(sbn.packageName) || isTestCall
+
+        val accept = resolveAcceptIntent(n, sbn.packageName)
+        if (accept != null && (categoryCall || fsi || knownPkg)) return true
+
+        val title = extractExtraText(n, Notification.EXTRA_TITLE)
+        val text = extractExtraText(n, Notification.EXTRA_TEXT)
+        val hint = "$title $text"
+        if (isDialingOrOutgoingText(hint)) return false
+
+        val decline = resolveDeclineIntent(n, sbn.packageName) != null
 
         if (categoryCall && (knownPkg || isCarrierPackage(sbn.packageName))) return true
         if (fsi && (decline || knownPkg)) return true
@@ -133,14 +200,13 @@ class CallNotificationParser(private val context: Context) {
      * 通话进行中的常驻通知（如微信通话接通后带免提/挂断按钮，或运营商通话中横幅）。
      */
     fun isOngoingInCallOnly(n: Notification, pkg: String): Boolean {
-        val accept = findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, pkg)
+        val accept = resolveAcceptIntent(n, pkg)
         if (accept != null) return false
-        val decline = findDeclineAction(n) != null
+        val decline = resolveDeclineIntent(n, pkg) != null
         val title = extractExtraText(n, Notification.EXTRA_TITLE)
         val text = extractExtraText(n, Notification.EXTRA_TEXT)
         val hint = "$title $text"
-        val ongoingText = hint.contains("通话中") || hint.contains("正在通话") ||
-            hint.contains("通话时长") || hint.contains("on a call", ignoreCase = true)
+        val ongoingText = isOngoingText(n)
         return (n.category == Notification.CATEGORY_CALL && n.flags and Notification.FLAG_ONGOING_EVENT != 0 &&
             decline && !hint.contains("邀请") && !hint.contains("来电")) ||
             (isVoipPackage(pkg) && decline && ongoingText)
@@ -152,8 +218,8 @@ class CallNotificationParser(private val context: Context) {
             n.flags and Notification.FLAG_ONGOING_EVENT == 0
         ) return false
         if (isIncomingRingingNotification(sbn)) return false
-        if ((findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, sbn.packageName)) != null) return false
-        return findDeclineAction(n) != null
+        if (resolveAcceptIntent(n, sbn.packageName) != null) return false
+        return resolveDeclineIntent(n, sbn.packageName) != null
     }
 
     fun isInCallLike(sbn: StatusBarNotification): Boolean =
@@ -204,9 +270,8 @@ class CallNotificationParser(private val context: Context) {
         }
 
         val acceptAction = findAcceptAction(n) ?: fallbackCarrierAcceptAction(n, pkg)
-        val declineAction = findDeclineAction(n) ?: fallbackCarrierDeclineAction(n, pkg, acceptAction)
-        val acceptPi = acceptAction?.actionIntent
-        val declinePi = declineAction?.actionIntent
+        val acceptPi = resolveAcceptIntent(n, pkg)
+        val declinePi = resolveDeclineIntent(n, pkg, acceptAction)
         val carrier = isCarrierPackage(pkg)
 
         return CapsuleSession(
@@ -310,14 +375,16 @@ class CallNotificationParser(private val context: Context) {
     @Suppress("DEPRECATION")
     private fun detectClone(sbn: StatusBarNotification): Boolean {
         return try {
+            val uid = sbn.userId
+            if (uid == -1) return false // UserHandle.USER_ALL
             val user = sbn.user
             val myUser = Process.myUserHandle()
-            if (user != null && user != myUser) {
-                true
-            } else {
-                // 部分华为分身 userId=999 与主用户对象不一致
-                sbn.userId != 0 && sbn.userId != 10
+            if (user != null) {
+                if (user == myUser) return false
+                return true
             }
+            // 部分华为分身 userId=999 与主用户对象不一致
+            uid != 0 && uid != 10
         } catch (_: Throwable) {
             false
         }

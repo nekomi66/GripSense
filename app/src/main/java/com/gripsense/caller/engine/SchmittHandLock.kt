@@ -29,6 +29,7 @@ class SchmittHandLock {
     private var candidateAccumMs: Long = 0L
     private var cooldownUntilMs: Long = 0L
     private var blockedAccumMs: Long = 0L
+    private var initialConfirmAccumMs: Long = 0L
     private var switchCountStartedAtMs: Long = 0L
 
     fun resetForNewCall(initialSide: HandSide, nowMs: Long = 0L) {
@@ -37,6 +38,8 @@ class SchmittHandLock {
         hasConfirmedInitialSide = false
         candidateSide = null
         candidateAccumMs = 0L
+        blockedAccumMs = 0L
+        initialConfirmAccumMs = 0L
         cooldownUntilMs = nowMs
         switchCountStartedAtMs = nowMs
     }
@@ -49,6 +52,8 @@ class SchmittHandLock {
         hasConfirmedInitialSide = true
         candidateSide = null
         candidateAccumMs = 0L
+        blockedAccumMs = 0L
+        initialConfirmAccumMs = 0L
         cooldownUntilMs = nowMs + 150L
     }
 
@@ -69,6 +74,8 @@ class SchmittHandLock {
         }
         candidateSide = null
         candidateAccumMs = 0L
+        blockedAccumMs = 0L
+        initialConfirmAccumMs = 0L
         cooldownUntilMs = nowMs + 220L
     }
 
@@ -107,12 +114,20 @@ class SchmittHandLock {
 
         if (suggested == null || suggested == committedSide) {
             if (suggested == committedSide && absScore(s) >= threshold) {
-                hasConfirmedInitialSide = true
+                if (!hasConfirmedInitialSide) {
+                    initialConfirmAccumMs += dtMs.coerceIn(0L, 500L)
+                    if (initialConfirmAccumMs >= maxOf(confirmMs, 250L)) {
+                        hasConfirmedInitialSide = true
+                    }
+                }
+            } else {
+                initialConfirmAccumMs = 0L
             }
             candidateSide = null
             candidateAccumMs = 0L
             return null
         }
+        initialConfirmAccumMs = 0L
 
         if (candidateSide != suggested) {
             candidateSide = suggested
@@ -147,6 +162,8 @@ class SchmittHandLock {
     fun clearCandidate() {
         candidateSide = null
         candidateAccumMs = 0L
+        blockedAccumMs = 0L
+        initialConfirmAccumMs = 0L
     }
 
     private fun absScore(s: Float): Float = if (s < 0f) -s else s

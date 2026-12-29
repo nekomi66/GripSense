@@ -1,6 +1,8 @@
 package com.gripsense.caller
 
 import android.app.Application
+import android.provider.Settings
+import android.util.Log
 import com.gripsense.caller.statemachine.CallRuntime
 
 /**
@@ -15,7 +17,15 @@ class App : Application() {
         instance = this
         com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(this)
         CallRuntime.init(this)
-        com.gripsense.caller.service.CallOverlayService.ensureRunning(this)
+        if (Settings.canDrawOverlays(this)) {
+            try {
+                com.gripsense.caller.service.CallOverlayService.ensureRunning(this)
+            } catch (t: Throwable) {
+                Log.w(TAG, "App.onCreate failed to start CallOverlayService: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        } else {
+            Log.d(TAG, "App.onCreate skipped CallOverlayService start: overlay permission not granted")
+        }
     }
 
     companion object {

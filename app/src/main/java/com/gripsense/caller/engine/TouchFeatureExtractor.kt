@@ -250,6 +250,16 @@ class TouchFeatureExtractor {
                 lastTouchMs = 0L
                 lastEvidenceMs = 0L
                 lastPalmMs = 0L
+                leftGripYNorm = -1f
+                rightGripYNorm = -1f
+                leftGripLastMs = 0L
+                rightGripLastMs = 0L
+                thumbEmaYNorm = -1f
+                lastThumbEmaMs = 0L
+                leftThumbEmaYNorm = -1f
+                lastLeftThumbEmaMs = 0L
+                rightThumbEmaYNorm = -1f
+                lastRightThumbEmaMs = 0L
                 multiFingerHold = false
                 dirtyForPush = true
                 forcePushNow = true
@@ -313,12 +323,22 @@ class TouchFeatureExtractor {
             if (f < 0.4f) {
                 traces.clear()
                 primarySlot = -1
-                // 强重置时旧触点位置/证据时间同步失效，防止下游继续拿旧 X 当新鲜证据（v9）
+                // 强重置时旧触点位置/证据时间/握位 EMA 同步失效，防止下游继续拿旧 X/Y 当新鲜证据
                 lastTouchXNorm = -1f
                 lastTouchYNorm = -1f
                 lastTouchMs = 0L
                 lastEvidenceMs = 0L
                 lastPalmMs = 0L
+                leftGripYNorm = -1f
+                rightGripYNorm = -1f
+                leftGripLastMs = 0L
+                rightGripLastMs = 0L
+                thumbEmaYNorm = -1f
+                lastThumbEmaMs = 0L
+                leftThumbEmaYNorm = -1f
+                lastLeftThumbEmaMs = 0L
+                rightThumbEmaYNorm = -1f
+                lastRightThumbEmaMs = 0L
                 multiFingerHold = false
                 edgeSamples.clear()
             }
@@ -526,8 +546,8 @@ class TouchFeatureExtractor {
                     if (primarySlot == -1) primarySlot = p.slot
                 } else {
                     val last = trace.points.lastOrNull()
-                    // 同 slot 瞬间大跳（>22% 屏宽）且无抬起事件：视为上一指未正常结束的换指，结算旧轨迹另起新轨迹
-                    if (last != null && (abs(p.xNorm - last.xNorm) > 0.22f || (trace.trackingId != p.trackingId && p.trackingId >= 0 && nowMs - last.tMs < 40L))) {
+                    // 同 slot 瞬间大跳（>22% 屏宽）或 trackingId 变更且无抬起事件：视为上一指未正常结束的换指，结算旧轨迹另起新轨迹
+                    if (last != null && (abs(p.xNorm - last.xNorm) > 0.22f || (trace.trackingId != p.trackingId && p.trackingId >= 0))) {
                         finalizeTrace(trace, nowMs)
                         trace.points.clear()
                         trace.segStartIndex = 0
@@ -535,7 +555,10 @@ class TouchFeatureExtractor {
                         trace.trackingId = p.trackingId
                         trace.points.add(tp)
                     } else if (last == null || manhattanPx(tp, last) >= screenWidthPx * 0.0008f || nowMs - last.tMs >= 65L) {
-                        if (trace.points.size >= 160) trace.points.removeAt(0)
+                        if (trace.points.size >= 160) {
+                            trace.points.removeAt(0)
+                            if (trace.segStartIndex > 0) trace.segStartIndex--
+                        }
                         trace.points.add(tp)
                         if (trace.points.size - trace.segStartIndex >= 3) {
                             detectSubTraceSplit(trace, nowMs)
@@ -722,7 +745,7 @@ class TouchFeatureExtractor {
 
         if (start.yNorm in 0.14f..0.94f) {
             val meanY = seg.map { it.yNorm }.average().toFloat()
-            updateThumbEma(start.yNorm * 0.35f + meanY * 0.65f, nowMs, blend = 0.26f)
+            updateThumbEma(start.yNorm * 0.35f + meanY * 0.65f, nowMs, blend = 0.26f, xNorm = meanXNorm)
         }
 
         // 斜率 m=dy/dx 在竖直滑附近发散（实测数据重尾噪声且方向不单调），不再计入方向分
@@ -769,11 +792,14 @@ class TouchFeatureExtractor {
                 // 键盘期间持续让旧记忆按秒衰减
                 val ref = max(nowMs, lastEvidenceMs)
                 clickXAcc.scale(0.97f, ref)
+                segModelAcc.scale(0.97f, ref)
                 meanXAcc.scale(0.97f, ref)
                 startXAcc.scale(0.97f, ref)
                 arcAcc.scale(0.97f, ref)
+                slopeAcc.scale(0.97f, ref)
                 liveXAcc.scale(0.90f, ref)
                 palmSideAcc.scale(0.94f, ref)
+                edgeSideAcc.scale(0.94f, ref)
                 return TouchFeatureData(
                     keyboardFiltered = true,
                     timestampMs = nowMs,
@@ -805,7 +831,7 @@ class TouchFeatureExtractor {
 
             val segM = segModelAcc.value(nowMs).toFloat()
             val segMW = segModelAcc.weight(nowMs).toFloat()
-            val dsWeight = if (activeBundledModel != null) 1.9f else 0f
+            val dsWeight = 1.9f
 
             // 方向合成以标定后的 X 位置与内置数据集模型判定为主；掌肉温和辅助，弧线/边缘仅弱参考，斜率不参与
             val xEffW = liveW * 1.50 + clickW * 1.40 + meanW * 1.20 + startW * 0.70

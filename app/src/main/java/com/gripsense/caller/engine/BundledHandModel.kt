@@ -55,6 +55,23 @@ class BundledHandModel private constructor(
     val clickSampleCount: Int get() = leftClicks.size + rightClicks.size
 
     private val positionWeightsSq = floatArrayOf(1.0f, 2.56f, 1.0f, 0.64f, 0.64f, 0.36f)
+    private val knnLeftClassWeight: Double
+    private val knnRightClassWeight: Double
+
+    init {
+        var lCount = 0
+        var rCount = 0
+        for (r in 0 until rowCount) {
+            if (allRows[r * ROW_STRIDE + 6] > 0.5f) rCount++ else lCount++
+        }
+        if (lCount > 0 && rCount > 0) {
+            knnLeftClassWeight = rowCount.toDouble() / (2.0 * lCount.toDouble())
+            knnRightClassWeight = rowCount.toDouble() / (2.0 * rCount.toDouble())
+        } else {
+            knnLeftClassWeight = 1.0
+            knnRightClassWeight = 1.0
+        }
+    }
 
     /** 点击 KDE 方向分（-1 左，+1 右），直接在真实点击 CSV 样本上做非参数高斯核密度估计。 */
     fun clickScore(xNorm: Float): Float {
@@ -83,15 +100,18 @@ class BundledHandModel private constructor(
         return tanh(bilinearTable(xNorm, yNorm).toDouble() / 3.0).toFloat().coerceIn(-1f, 1f)
     }
 
-    /** 子轨迹 kNN（在 clean_subtraces_train.csv 加载出的真实样本行上找最近邻并做距离加权投票）。 */
+    /** 子轨迹 kNN（在 clean_subtraces_train.csv 加载出的真实样本行上找最近邻并做逆类频距离加权投票）。 */
     fun knnSubtraceScore(feats16: FloatArray): Float {
-        if (rowCount == 0) return 0f
+        if (rowCount == 0 || feats16.size < 6) return 0f
         val q0 = feats16[0]
         val q1 = feats16[1]
         val q2 = feats16[2]
         val q3 = feats16[3]
         val q4 = feats16[4]
         val q5 = feats16[5]
+        if (!q0.isFinite() || !q1.isFinite() || !q2.isFinite() || !q3.isFinite() || !q4.isFinite() || !q5.isFinite()) {
+            return 0f
+        }
 
         // 二分找到 xMean 在 [q1-0.16, q1+0.16] 区间内的候选行范围
         val lo = lowerBoundByMeanX(max(0f, q1 - 0.16f))
@@ -132,9 +152,14 @@ class BundledHandModel private constructor(
         var sumW = 0.0
         var sumWR = 0.0
         for (i in 0 until k) {
-            val w = 1.0 / (topD[i].toDouble() + 1e-4)
-            sumW += w
-            if (topL[i] == 1) sumWR += w
+            val baseW = 1.0 / (topD[i].toDouble() + 1e-4)
+            if (topL[i] == 1) {
+                val wr = baseW * knnRightClassWeight
+                sumW += wr
+                sumWR += wr
+            } else {
+                sumW += baseW * knnLeftClassWeight
+            }
         }
         if (sumW <= 0.0) return 0f
         return (((sumWR / sumW) * 2.0) - 1.0).toFloat().coerceIn(-1f, 1f)
@@ -145,15 +170,23 @@ class BundledHandModel private constructor(
      * 权重为训练集 OOF 最优混合比例（wLr, wKnn, wTab），加 OOF 校准的类别平衡偏置 segBias。
      */
     fun segmentScore(feats16: FloatArray): Float {
+        if (feats16.size < 15) return 0f
+        for (i in 0 until 15) {
+            if (!feats16[i].isFinite()) return 0f
+        }
         val e = expandPositionBasis(feats16)
         var logit = segIntercept.toDouble()
         for (i in 0 until segMean.size) {
-            logit += ((e[i] - segMean[i]) / segStd[i]).toDouble() * segCoef[i].toDouble()
+            val std = segStd[i]
+            if (std > 1e-9f && std.isFinite()) {
+                logit += ((e[i] - segMean[i]) / std).toDouble() * segCoef[i].toDouble()
+            }
         }
         val lrD = tanh(logit * lrTemp.toDouble()).toFloat()
         val knnD = knnSubtraceScore(feats16)
         val tabD = liveTableDir(feats16[1], feats16[14])
-        return (wLr * lrD + wKnn * knnD + wTab * tabD + segBias).coerceIn(-1f, 1f)
+        val score = wLr * lrD + wKnn * knnD + wTab * tabD + segBias
+        return if (score.isFinite()) score.coerceIn(-1f, 1f) else 0f
     }
 
     private fun expandPositionBasis(f: FloatArray): FloatArray {

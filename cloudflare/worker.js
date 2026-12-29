@@ -12,27 +12,52 @@ const UPSTREAM_ANNOUNCEMENTS =
 const UPSTREAM_DOWNLOAD =
   `https://github.com/${OWNER}/${REPO}/releases/download/`;
 
+function sanitizeResponse(upstream, extraHeaders = {}) {
+  const headers = new Headers(upstream.headers);
+  headers.delete("Set-Cookie");
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    headers.set(k, v);
+  }
+  if (!upstream.ok) {
+    headers.set("Cache-Control", "no-store");
+  }
+  return new Response(upstream.body, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers,
+  });
+}
+
+function badGatewayResponse() {
+  return Response.json(
+    { ok: false, error: "Bad Gateway" },
+    { status: 502, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 async function fetchCached(ctx, cacheKey, originUrl, headers, ttlSeconds) {
   const cache = caches.default;
   const key = new Request(cacheKey, { method: "GET" });
   const cached = await cache.match(key);
   if (cached) return cached;
 
-  const upstream = await fetch(originUrl, {
-    method: "GET",
-    headers,
-    redirect: "follow",
-  });
-  if (!upstream.ok) return upstream;
+  let upstream;
+  try {
+    upstream = await fetch(originUrl, {
+      method: "GET",
+      headers,
+      redirect: "follow",
+    });
+  } catch {
+    return badGatewayResponse();
+  }
+  if (!upstream.ok) {
+    return sanitizeResponse(upstream);
+  }
 
-  const responseHeaders = new Headers(upstream.headers);
-  responseHeaders.delete("Set-Cookie");
-  responseHeaders.set("Cache-Control", `public, max-age=${ttlSeconds}`);
-  responseHeaders.set("X-GripSense-Proxy", "cloudflare");
-  const response = new Response(upstream.body, {
-    status: upstream.status,
-    statusText: upstream.statusText,
-    headers: responseHeaders,
+  const response = sanitizeResponse(upstream, {
+    "Cache-Control": `public, max-age=${ttlSeconds}`,
+    "X-GripSense-Proxy": "cloudflare",
   });
   ctx.waitUntil(cache.put(key, response.clone()));
   return response;
@@ -63,23 +88,13 @@ export default {
     }
 
     if (url.pathname === "/latest.json" || url.pathname === "/update.json") {
-      const response = await fetchCached(
+      return fetchCached(
         ctx,
         `${url.origin}/latest.json`,
         UPSTREAM_LATEST,
         { Accept: "application/json", "User-Agent": UA },
         60,
       );
-      if (!response.ok) {
-        const errorHeaders = new Headers(response.headers);
-        errorHeaders.set("Cache-Control", "no-store");
-        return new Response(response.body, {
-          status: response.status,
-          statusText: response.statusText,
-          headers: errorHeaders,
-        });
-      }
-      return response;
     }
 
     if (url.pathname === "/announcements.json" || url.pathname === "/announcements") {
@@ -94,46 +109,56 @@ export default {
 
     if (url.pathname.startsWith("/download/")) {
       const rest = url.pathname.slice("/download/".length);
-      if (!/^[A-Za-z0-9._%+-]+\/[A-Za-z0-9._%+-]+$/.test(rest)) {
-        return new Response("Bad download path", { status: 400 });
+      const segments = rest.split("/");
+      const safeSegment = /^[A-Za-z0-9._+-]+$/;
+      if (
+        segments.length !== 2 ||
+        !safeSegment.test(segments[0]) ||
+        !safeSegment.test(segments[1]) ||
+        segments[0] === "." ||
+        segments[0] === ".." ||
+        segments[1] === "." ||
+        segments[1] === ".." ||
+        !(segments[1] === "update.json" || segments[1].toLowerCase().endsWith(".apk"))
+      ) {
+        return new Response("Bad download path", {
+          status: 400,
+          headers: { "Cache-Control": "no-store" },
+        });
       }
-      const originUrl = `${UPSTREAM_DOWNLOAD}${rest}`;
+      const [tag, asset] = segments;
+      const originUrl = `${UPSTREAM_DOWNLOAD}${tag}/${asset}`;
       const range = request.headers.get("Range");
       // Resume/range requests and HEAD bypass the cache and go straight to GitHub.
       if (range || request.method === "HEAD") {
-        return fetch(originUrl, {
-          method: request.method,
-          headers: {
-            "User-Agent": UA,
-            ...(range ? { Range: range } : {}),
-          },
-          redirect: "follow",
-        });
+        let upstream;
+        try {
+          upstream = await fetch(originUrl, {
+            method: request.method,
+            headers: {
+              "User-Agent": UA,
+              ...(range ? { Range: range } : {}),
+            },
+            redirect: "follow",
+          });
+        } catch {
+          return badGatewayResponse();
+        }
+        return sanitizeResponse(upstream);
       }
-      const ttlSeconds = rest.endsWith("/update.json") ? 60 : 3600;
-      const response = await fetchCached(
+      const ttlSeconds = asset === "update.json" ? 60 : 3600;
+      return fetchCached(
         ctx,
         `${url.origin}${url.pathname}`,
         originUrl,
         { "User-Agent": UA },
         ttlSeconds,
       );
-      if (!response.ok) {
-        // Never let private-repository 404s turn into cached responses.
-        const errorHeaders = new Headers(response.headers);
-        errorHeaders.set("Cache-Control", "no-store");
-        return new Response(response.body, {
-          status: response.status,
-          statusText: response.statusText,
-          headers: errorHeaders,
-        });
-      }
-      return response;
     }
 
     return Response.json(
-      { ok: true, service: "gripsense-cloudflare-proxy" },
-      { status: 404 },
+      { ok: false, service: "gripsense-cloudflare-proxy" },
+      { status: 404, headers: { "Cache-Control": "no-store" } },
     );
   },
 };

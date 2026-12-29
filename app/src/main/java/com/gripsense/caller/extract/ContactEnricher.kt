@@ -60,11 +60,19 @@ object ContactEnricher {
             isMaskedNumber
 
         var working = session
-        val scrNum = recentScreeningNumber()
-        if (looksLikeMaskedOrUnknown && !isMaskedNumber && session.isCarrierCall && !scrNum.isNullOrEmpty()) {
-            val formatted = if (scrNum.length == 11) {
-                "${scrNum.substring(0, 3)}····${scrNum.substring(7)}"
-            } else scrNum
+        val scrNum = if (session.isCarrierCall) recentScreeningNumber() else null
+        val scrMatchesMasked = if (!scrNum.isNullOrEmpty() && isMaskedNumber) {
+            val tail4 = currentDigits.takeLast(4)
+            tail4.length < 4 || scrNum.endsWith(tail4)
+        } else {
+            true
+        }
+        val usableScrNum = if (session.isCarrierCall && !scrNum.isNullOrEmpty() && scrMatchesMasked) scrNum else null
+
+        if (looksLikeMaskedOrUnknown && !isMaskedNumber && session.isCarrierCall && !usableScrNum.isNullOrEmpty()) {
+            val formatted = if (usableScrNum.length == 11) {
+                "${usableScrNum.substring(0, 3)}····${usableScrNum.substring(7)}"
+            } else usableScrNum
             working = working.copy(
                 title = formatted,
                 titleSp = 10.5f,
@@ -78,11 +86,11 @@ object ContactEnricher {
             context, Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
 
-        // 优先用 CallScreening 捕获的完整号码，避免被脱敏后的 "138····8848"（仅 7 位）污染查询
+        // 优先用 CallScreening 捕获的完整号码（仅限运营商来电），避免被脱敏后的 "138····8848"（仅 7 位）污染查询
         val lookupNumber = when {
-            !scrNum.isNullOrEmpty() && (isMaskedNumber || looksLikeMaskedOrUnknown || currentDigits.length < 10) -> scrNum
+            !usableScrNum.isNullOrEmpty() && (isMaskedNumber || looksLikeMaskedOrUnknown || currentDigits.length < 10) -> usableScrNum
             currentDigits.length >= 7 && !isMaskedNumber -> currentDigits
-            else -> scrNum.orEmpty()
+            else -> usableScrNum.orEmpty()
         }
 
         val shouldLookupContact = hasContactsPermission && lookupNumber.isNotEmpty() &&
@@ -93,7 +101,6 @@ object ContactEnricher {
                 if (System.currentTimeMillis() - cached.timestampMs < 120_000L) {
                     val merged = applyContactName(working, cached.name)
                     if (merged != null) {
-                        onResult(merged)
                         return merged
                     }
                     return if (working != session) working else null

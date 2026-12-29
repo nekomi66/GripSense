@@ -1,12 +1,16 @@
 package com.gripsense.caller.debug
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.gripsense.caller.MainActivity
 import com.gripsense.caller.R
 import com.gripsense.caller.statemachine.CapsuleSession
@@ -68,6 +72,12 @@ object CallSimulator {
     @Suppress("DEPRECATION")
     fun postRealTestCallNotification(context: Context): Boolean {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!nm.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
         nm.createNotificationChannel(
             NotificationChannel(TEST_CHANNEL_ID, "模拟来电测试通道", NotificationManager.IMPORTANCE_HIGH).apply {
                 setShowBadge(false)

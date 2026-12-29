@@ -100,9 +100,11 @@ class MainActivity : AppCompatActivity() {
     private var labStreamSwitch: MaterialSwitch? = null
     private var labCapsuleSwitch: MaterialSwitch? = null
     private var defaultSideSwitch: MaterialSwitch? = null
+    private var telemetrySwitch: MaterialSwitch? = null
     private var lastRenderedShizukuState: ShizukuManager.ConnectionState? = null
 
     private var currentPage: Int = 0
+    private var isStarted: Boolean = false
     private var pendingUpdate: ReleaseUpdate? = null
     private var updateFetchInFlight: Boolean = false
     private var announcementFetchInFlight: Boolean = false
@@ -154,6 +156,13 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         prefs = PrefsRepository(this)
+        pendingUpdateToDownload = ReleaseUpdate.fromJson(
+            savedInstanceState?.getString(KEY_PENDING_UPDATE_TO_DOWNLOAD)
+        )
+        UpdateInstaller.pruneOldApks(
+            this,
+            keepFileName = if (prefs.pendingUpdateDownloadId > 0L) prefs.pendingUpdateFileName else null
+        )
 
         scrollView = findViewById(R.id.scrollView)
         bottomBar = findViewById(R.id.bottomBar)
@@ -224,7 +233,7 @@ class MainActivity : AppCompatActivity() {
         setupCloudUi()
 
         findViewById<View>(R.id.btnRomKeepAlive).setOnClickListener {
-            com.gripsense.caller.service.RomSettings.openAll(this)
+            RomPrivatePermissionRouter.openForItem(this, "rom_popup")
         }
         findViewById<View>(R.id.btnRefreshPerms).setOnClickListener {
             ShizukuManager.refreshStatus()
@@ -511,8 +520,9 @@ class MainActivity : AppCompatActivity() {
                 prefs.bluetoothMicMuteMode = it
                 CallRuntime.refreshOverlayVisuals()
             },
-            SettingSpec("telemetry", "顶部悬浮遥测条", "在状态栏下方显示实时 S 值、握位高度与门控状态", prefs.telemetryEnabled) {
+            SettingSpec("telemetry", "顶部悬浮遥测条", "在状态栏下方显示实时 S 值、握位高度与门控状态", prefs.telemetryEnabled && Settings.canDrawOverlays(this)) {
                 if (it && !Settings.canDrawOverlays(this)) {
+                    telemetrySwitch?.isChecked = false
                     Toast.makeText(this, "请先授予悬浮窗权限", Toast.LENGTH_SHORT).show()
                     RomPrivatePermissionRouter.openForItem(this, "overlay")
                 } else {
@@ -527,6 +537,7 @@ class MainActivity : AppCompatActivity() {
         for ((idx, spec) in specs.withIndex()) {
             val sw = addSwitchRow(settingsSwitchContainer, spec.title, spec.subtitle, spec.initial, spec.onChange)
             if (spec.key == "defaultSide") defaultSideSwitch = sw
+            if (spec.key == "telemetry") telemetrySwitch = sw
             if (idx < specs.lastIndex) addHairline(settingsSwitchContainer, marginStartDp = 16f)
         }
     }
@@ -536,6 +547,14 @@ class MainActivity : AppCompatActivity() {
         val wantRight = prefs.defaultSide == HandSide.RIGHT
         if (sw.isChecked != wantRight) {
             sw.isChecked = wantRight
+        }
+    }
+
+    private fun syncTelemetrySwitch() {
+        val sw = telemetrySwitch ?: return
+        val wantOn = prefs.telemetryEnabled && Settings.canDrawOverlays(this)
+        if (sw.isChecked != wantOn) {
+            sw.isChecked = wantOn
         }
     }
 
@@ -643,12 +662,12 @@ class MainActivity : AppCompatActivity() {
 
         CallRuntime.learnCurrentGripAs(side) { _, msg ->
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 quickLearnRunning = false
                 btnL.isEnabled = true
                 btnR.isEnabled = true
                 btnL.text = "左手握稳点我"
                 btnR.text = "右手握稳点我"
-                if (isFinishing || isDestroyed) return@runOnUiThread
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 findViewById<TextView>(R.id.tvTouchDiag).text = CallRuntime.touchDiagnosticsSummary()
             }
@@ -723,13 +742,34 @@ class MainActivity : AppCompatActivity() {
 
         if (forceDetailRefresh || st != lastRenderedShizukuState) {
             lastRenderedShizukuState = st
-            tvShizukuDetail.text = buildString {
-                append("连接状态：${st.name} · Binder ${if (ShizukuManager.pingBinderSafe()) "存活" else "未收到"}\n")
-                if (st == ShizukuManager.ConnectionState.CONNECTED) {
-                    append("探针状态：${ShizukuManager.refreshTouchMonitorStatus()}\n")
+            val binderAlive = ShizukuManager.pingBinderSafe()
+            renderShizukuDetail(st, binderAlive, ShizukuManager.lastTouchMonitorStatus)
+            if (st == ShizukuManager.ConnectionState.CONNECTED) {
+                shizukuIoExecutor.execute {
+                    val freshProbe = ShizukuManager.refreshTouchMonitorStatus()
+                    val freshAlive = ShizukuManager.pingBinderSafe()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (ShizukuManager.state == ShizukuManager.ConnectionState.CONNECTED) {
+                            renderShizukuDetail(ShizukuManager.ConnectionState.CONNECTED, freshAlive, freshProbe)
+                        }
+                    }
                 }
-                append("能力说明：Shizuku 接通后开启全局边缘掌触/拇指触控流，精准识别左右手与握持高度；未连接时自动降级纯 IMU 融合。")
             }
+        }
+    }
+
+    private fun renderShizukuDetail(
+        st: ShizukuManager.ConnectionState,
+        binderAlive: Boolean,
+        probeStatus: String
+    ) {
+        tvShizukuDetail.text = buildString {
+            append("连接状态：${st.name} · Binder ${if (binderAlive) "存活" else "未收到"}\n")
+            if (st == ShizukuManager.ConnectionState.CONNECTED) {
+                append("探针状态：$probeStatus\n")
+            }
+            append("能力说明：Shizuku 接通后开启全局边缘掌触/拇指触控流，精准识别左右手与握持高度；未连接时自动降级纯 IMU 融合。")
         }
     }
 
@@ -744,7 +784,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        CallRuntime.setForegroundPreviewActive(true)
+        isStarted = true
+        CallRuntime.setForegroundPreviewActive(currentPage == 0)
         mainHandlerShizuku.removeCallbacks(shizukuUiRefreshRunnable)
         mainHandlerShizuku.post(shizukuUiRefreshRunnable)
         registerDownloadReceiver()
@@ -761,6 +802,7 @@ class MainActivity : AppCompatActivity() {
         tvLiveTelemetry.text = OverlayEventBus.lastTelemetry
         gripVisualizerView.updateState(OverlayEventBus.lastGripState)
         syncDefaultSideSwitch()
+        syncTelemetrySwitch()
 
         findViewById<android.view.View>(R.id.cardOnboarding).visibility =
             if (prefs.calibrationDone) android.view.View.GONE else android.view.View.VISIBLE
@@ -787,9 +829,13 @@ class MainActivity : AppCompatActivity() {
         ShizukuManager.autoCheckAndPromptIfNeeded()
         refreshPermissionCards()
         refreshShizukuHeader(forceDetailRefresh = true)
+        if (prefs.pendingUpdateDownloadId > 0L && UpdateInstaller.canInstall(this)) {
+            handlePendingUpdateDownload(silent = true)
+        }
     }
 
     override fun onStop() {
+        isStarted = false
         CallRuntime.clearLocalUiState()
         CallRuntime.setForegroundPreviewActive(false)
         if (labStreamSwitch?.isChecked == true || labCapsuleSwitch?.isChecked == true) {
@@ -881,9 +927,16 @@ class MainActivity : AppCompatActivity() {
         when (item.id) {
             "shizuku" -> {
                 if (ShizukuManager.isReady()) {
-                    ShizukuManager.notifyScreenInteractive(true)
-                    val msg = ShizukuManager.refreshTouchMonitorStatus()
-                    Toast.makeText(this, "Shizuku UserService 运行中 · $msg", Toast.LENGTH_LONG).show()
+                    shizukuIoExecutor.execute {
+                        ShizukuManager.notifyScreenInteractive(true)
+                        val msg = ShizukuManager.refreshTouchMonitorStatus()
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            Toast.makeText(this, "Shizuku UserService 运行中 · $msg", Toast.LENGTH_LONG).show()
+                            refreshPermissionCards()
+                            refreshShizukuHeader(forceDetailRefresh = false)
+                        }
+                    }
                 } else {
                     handleShizukuConnectClick()
                 }
@@ -979,11 +1032,18 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Shizuku 未连接，执行取消", Toast.LENGTH_SHORT).show()
             return
         }
-        val msg = ShizukuManager.silentGrantAll(this)
-        CallRuntime.refreshPhonePermissionRegistration()
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-        refreshPermissionCards()
-        refreshShizukuHeader(forceDetailRefresh = true)
+        val appCtx = applicationContext
+        Toast.makeText(this, "正在通过 Shizuku 静默授予权限…", Toast.LENGTH_SHORT).show()
+        shizukuIoExecutor.execute {
+            val msg = ShizukuManager.silentGrantAll(appCtx)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                CallRuntime.refreshPhonePermissionRegistration()
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                refreshPermissionCards()
+                refreshShizukuHeader(forceDetailRefresh = true)
+            }
+        }
     }
 
     // ==================== 页面、Insets 与云端功能 ====================
@@ -1055,6 +1115,9 @@ class MainActivity : AppCompatActivity() {
         }
         lastShownPage = safe
         currentPage = safe
+        if (isStarted) {
+            CallRuntime.setForegroundPreviewActive(safe == 0)
+        }
         pageIds.forEachIndexed { i, id ->
             findViewById<View>(id).visibility = if (i == safe) View.VISIBLE else View.GONE
         }
@@ -1077,6 +1140,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(KEY_SELECTED_PAGE, currentPage)
+        pendingUpdateToDownload?.let { outState.putString(KEY_PENDING_UPDATE_TO_DOWNLOAD, it.toJson()) }
         super.onSaveInstanceState(outState)
     }
 
@@ -1250,8 +1314,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestUpdateDownload(update: ReleaseUpdate) {
         if (prefs.pendingUpdateDownloadId > 0L) {
-            handlePendingUpdateDownload(silent = false)
-            return
+            val sameTarget = if (update.versionCode > 0L || prefs.pendingUpdateVersionCode > 0L) {
+                prefs.pendingUpdateVersionCode == update.versionCode
+            } else {
+                prefs.pendingUpdateFileName == UpdateInstaller.fileNameFor(update)
+            }
+            if (sameTarget) {
+                handlePendingUpdateDownload(silent = false)
+                return
+            }
+            UpdateInstaller.cancel(this, prefs.pendingUpdateDownloadId)
+            clearPendingUpdateDownload()
         }
         if (!UpdateInstaller.canInstall(this)) {
             pendingUpdateToDownload = update
@@ -1313,11 +1386,7 @@ class MainActivity : AppCompatActivity() {
                 if (updateInstallInFlight) return
                 updateInstallInFlight = true
                 val fileName = prefs.pendingUpdateFileName
-                if (fileName.isNullOrBlank()) {
-                    clearPendingUpdateDownload()
-                    return
-                }
-                val file = UpdateInstaller.downloadedFile(this, fileName)
+                val file = UpdateInstaller.downloadedFile(this, snapshot, fileName)
                 if (file == null) {
                     if (!silent) showErrorDialog("更新包不存在", "下载已完成但文件不可访问，请重新检查更新。")
                     clearPendingUpdateDownload()
@@ -1338,11 +1407,11 @@ class MainActivity : AppCompatActivity() {
                             return@runOnUiThread
                         }
                         if (!UpdateInstaller.canInstall(this)) {
-                            clearPendingUpdateDownload()
+                            updateInstallInFlight = false
                             if (!silent) {
                                 Toast.makeText(
                                     this,
-                                    "安装包已下载，请允许安装未知应用后再检查一次更新",
+                                    "安装包已下载，请允许安装未知应用，返回后将自动安装",
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
@@ -1371,6 +1440,15 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(
                         this,
                         if (pct >= 0) "更新包下载中 $pct%" else "更新包下载中…",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            DownloadManager.STATUS_PAUSED -> {
+                if (!silent) {
+                    Toast.makeText(
+                        this,
+                        "更新包下载已暂停（原因码 ${snapshot.reason}），等待网络恢复…",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -1641,5 +1719,10 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val KEY_SELECTED_PAGE = "gripsense_selected_page"
+        private const val KEY_PENDING_UPDATE_TO_DOWNLOAD = "gripsense_pending_update_to_download"
+        private val shizukuIoExecutor: java.util.concurrent.ExecutorService =
+            java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+                Thread(r, "main-shizuku-io").apply { isDaemon = true }
+            }
     }
 }

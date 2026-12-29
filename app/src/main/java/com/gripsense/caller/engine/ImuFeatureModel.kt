@@ -2,6 +2,7 @@ package com.gripsense.caller.engine
 
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.sin
@@ -43,7 +44,8 @@ class ImuFeatureModel {
     private var hasSeenNonZeroGyro: Boolean = false
     private var gyroYShort: Float = 0f
     private var linXShort: Float = 0f
-    private var shortMotionEnergy: Float = 0f
+    private var shortAccEnergy: Float = 0f
+    private var shortGyroEnergy: Float = 0f
     private var lastLinMag: Float = 0f
 
     private var lastAccMs: Long = 0L
@@ -106,6 +108,7 @@ class ImuFeatureModel {
     }
 
     fun onAccelerometer(ax: Float, ay: Float, az: Float, nowMs: Long, sensorTimeNs: Long = 0L) {
+        if (!ax.isFinite() || !ay.isFinite() || !az.isFinite()) return
         synchronized(lock) {
             val dt = if (sensorTimeNs > 0L) {
                 val dtNs = if (lastAccNs > 0L) (sensorTimeNs - lastAccNs) else 20_000_000L
@@ -153,7 +156,7 @@ class ImuFeatureModel {
 
             val linShortAlpha = 1f - exp((-dt / 0.06f).toDouble()).toFloat()
             linXShort += (linX - linXShort) * linShortAlpha
-            shortMotionEnergy = shortMotionEnergy * exp((-dt / 0.18f).toDouble()).toFloat() + linMag * dt
+            shortAccEnergy = shortAccEnergy * exp((-dt / 0.18f).toDouble()).toFloat() + linMag * dt
 
             // 连续漏速度积分
             val leak = exp((-dt / 0.36f).toDouble()).toFloat()
@@ -190,6 +193,7 @@ class ImuFeatureModel {
     }
 
     fun onGyroscope(gx: Float, gy: Float, gz: Float, nowMs: Long, sensorTimeNs: Long = 0L) {
+        if (!gx.isFinite() || !gy.isFinite() || !gz.isFinite()) return
         synchronized(lock) {
             val dt = if (sensorTimeNs > 0L) {
                 val dtNs = if (lastGyroNs > 0L) (sensorTimeNs - lastGyroNs) else 20_000_000L
@@ -204,7 +208,7 @@ class ImuFeatureModel {
             val gyShortAlpha = 1f - exp((-dt / 0.06f).toDouble()).toFloat()
             gyroYShort += (gy - gyroYShort) * gyShortAlpha
             gyroZShort += (gz - gyroZShort) * gyShortAlpha
-            shortMotionEnergy += abs(gy) * 2.5f * dt
+            shortGyroEnergy = shortGyroEnergy * exp((-dt / 0.18f).toDouble()).toFloat() + abs(gy) * 2.5f * dt
             val mag = sqrt(gx * gx + gy * gy + gz * gz)
             if (mag > 0.05f) hasSeenNonZeroGyro = true
             gyroMagnitude = mag
@@ -221,7 +225,7 @@ class ImuFeatureModel {
 
             val leak = exp((-dt / 0.36f).toDouble()).toFloat()
             leakyRollAngleY = (leakyRollAngleY + gy * dt) * leak
-            leakyMotionEnergy += abs(gy) * 1.8f * dt
+            leakyMotionEnergy = leakyMotionEnergy * leak + abs(gy) * 1.8f * dt
 
             if (nowMs in windowStartMs..windowEndMs) {
                 winAngleYAccum += gy * dt
@@ -254,6 +258,7 @@ class ImuFeatureModel {
     }
 
     fun onLight(lux: Float, nowMs: Long) {
+        if (!lux.isFinite()) return
         synchronized(lock) {
             if (lightBaselineLux < 0f) {
                 lightBaselineLux = lux
@@ -300,6 +305,7 @@ class ImuFeatureModel {
             val burstAngNorm = tanh((gyroYShort / 2.2f).toDouble()).toFloat()
             val burstRawDir = (burstVxNorm * 0.42f + burstAngNorm * 0.58f).coerceIn(-1f, 1f)
 
+            val shortMotionEnergy = shortAccEnergy + shortGyroEnergy
             val shortStrength = (1.0 - exp((-shortMotionEnergy / 0.90).toDouble())).toFloat().coerceIn(0f, 1f)
             val windowBoost = if (remaining > 0L) (0.80f + 0.20f * envelope).coerceAtMost(1f) else 0.55f
             val imuConf = (shortStrength * windowBoost).coerceIn(0f, 1f)
@@ -310,9 +316,10 @@ class ImuFeatureModel {
             val rollFastRad = atan2(gravityFastX.toDouble(), abs(gravityFastY).toDouble().coerceAtLeast(1.0)).toFloat()
             val pitchRad = atan2(gravityZ.toDouble(), abs(gravityY).toDouble().coerceAtLeast(1.0)).toFloat()
 
-            var delta = rollRad - tuning.gravityRollBiasRad
-            while (delta > Math.PI) delta -= (2 * Math.PI).toFloat()
-            while (delta < -Math.PI) delta += (2 * Math.PI).toFloat()
+            val rawDelta = rollRad - tuning.gravityRollBiasRad
+            val delta = if (rawDelta.isFinite()) {
+                atan2(sin(rawDelta.toDouble()), cos(rawDelta.toDouble())).toFloat()
+            } else 0f
             val gravityRawDir = tanh((delta * 2.6f).toDouble()).toFloat()
 
             val gMag = sqrt(gravityX * gravityX + gravityY * gravityY + gravityZ * gravityZ).coerceAtLeast(0.5f)
@@ -345,12 +352,20 @@ class ImuFeatureModel {
 
     fun reset() {
         synchronized(lock) {
-            // 完整重置（v9）：旧版不清重力/陀螺状态，重启后会拿上一段的旧姿势继续判定
+            // 完整重置所有状态字段回初始默认值
+            gravityX = 0f
+            gravityY = 9.8f
+            gravityZ = 0f
+            gravityFastX = 0f
+            gravityFastY = 9.8f
             gravityInitialized = false
+            rollCompRad = 0f
             rollCompInitialized = false
             hasSeenNonZeroGyro = false
             gyroMagnitude = 0f
             gyroMagSmooth = 0f
+            rawGyroYValue = 0f
+            rawLinXValue = 0f
             lastLinMag = 0f
             lastAccMs = 0L
             lastGyroMs = 0L
@@ -362,13 +377,18 @@ class ImuFeatureModel {
             windowEnergy = 0f
             windowStartMs = 0L
             windowEndMs = 0L
-            inFlipCandidate = false
-            pendingEvents.clear()
             stillSinceMs = 0L
+            lastWindowTriggerMs = 0L
+            lightBaselineLux = -1f
+            inFlipCandidate = false
+            flipStartMs = 0L
+            lastFlipEventMs = 0L
+            pendingEvents.clear()
             gyroYShort = 0f
             gyroZShort = 0f
             linXShort = 0f
-            shortMotionEnergy = 0f
+            shortAccEnergy = 0f
+            shortGyroEnergy = 0f
             lastAccNs = 0L
             lastGyroNs = 0L
         }

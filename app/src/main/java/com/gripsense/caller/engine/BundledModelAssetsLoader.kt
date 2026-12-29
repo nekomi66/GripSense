@@ -45,7 +45,7 @@ object BundledModelAssetsLoader {
                 val binStream = try {
                     assets.open("hand_model/model/hand_model.bin")
                 } catch (_: Throwable) {
-                    val b64 = assets.open("hand_model/model/hand_model.b64").bufferedReader().readText()
+                    val b64 = assets.open("hand_model/model/hand_model.b64").use { it.bufferedReader().readText() }
                     java.io.ByteArrayInputStream(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
                 }
                 val model = binStream.use { bin ->
@@ -66,6 +66,7 @@ object BundledModelAssetsLoader {
                 }
                 android.util.Log.i("GripSense", BundledHandModelRegistry.statusSummary)
             } catch (t: Throwable) {
+                started.set(false)
                 BundledHandModelRegistry.statusSummary = "内置数据集模型加载失败（已回退在线学习）：${t.javaClass.simpleName}"
                 android.util.Log.e("GripSense", "Bundled model load failed", t)
             }

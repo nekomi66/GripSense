@@ -43,7 +43,15 @@ class BlurMonitor(
         context.getSystemService(WindowManager::class.java)
 
     @Volatile
-    var isCrossWindowBlurEnabled: Boolean = BlurSupport.isApiSupported()
+    var isCrossWindowBlurEnabled: Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        try {
+            windowManager?.isCrossWindowBlurEnabled == true
+        } catch (_: Throwable) {
+            false
+        }
+    } else {
+        false
+    }
         private set
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())

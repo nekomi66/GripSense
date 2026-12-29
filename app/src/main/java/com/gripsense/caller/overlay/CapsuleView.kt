@@ -45,6 +45,7 @@ import kotlin.math.roundToInt
  * - 300ms 免疫期、按压 0.92 缩放、外滑静音手势、长按/垂直拖拽、按压即锁；
  * - 液态玻璃流光仅在入场与按下瞬间短时驱动，静止零重绘功耗。
  */
+@Suppress("RtlHardcoded")
 class CapsuleView(
     context: Context,
     private val callbacks: Callbacks
@@ -91,6 +92,7 @@ class CapsuleView(
 
     var shownAtElapsedMs: Long = SystemClock.elapsedRealtime()
     var immuneDurationMs: Long = 300L
+    private var lastBoundSessionId: String? = null
 
     // 主键模式：0=接听/视频，1=免提切换，2=蓝牙麦克风静音
     private var primaryMode: Int = 0
@@ -104,6 +106,10 @@ class CapsuleView(
     private val longPressRunnable = Runnable {
         if (touchMode == TouchMode.NONE) {
             touchMode = TouchMode.DRAG_Y
+            resetButtonVisual(btnPrimary)
+            resetButtonVisual(btnSecondary)
+            btnPrimary.isPressed = false
+            btnSecondary.isPressed = false
             callbacks.onHapticTick()
         }
     }
@@ -120,7 +126,7 @@ class CapsuleView(
         }
 
         val bodyLp = LayoutParams(bodyWidth, LayoutParams.WRAP_CONTENT)
-        bodyLp.gravity = Gravity.START or Gravity.TOP
+        bodyLp.gravity = Gravity.LEFT or Gravity.TOP
         addView(body, bodyLp)
 
         bubbleView = TextView(context).apply {
@@ -187,23 +193,30 @@ class CapsuleView(
         this.blurActive = blurActive
         darkTheme = isNightMode()
         this.layoutModeB = layoutModeB
-        shownAtElapsedMs = SystemClock.elapsedRealtime()
+        val isNewSession = session.sessionId != lastBoundSessionId
+        lastBoundSessionId = session.sessionId
+        if (isNewSession) {
+            shownAtElapsedMs = SystemClock.elapsedRealtime()
+        }
 
-        primaryMode = when {
+        val newPrimaryMode = when {
             !session.isSecondaryInCall -> 0
             useMicMuteButton -> 2
             else -> 1
         }
-        toggleOnState = false
+        if (isNewSession || newPrimaryMode != primaryMode) {
+            toggleOnState = false
+        }
+        primaryMode = newPrimaryMode
 
         // 方案 A / B 宽度与气泡排布
         val bodyWidth = ScreenMetricsUtil.dp(context, if (layoutModeB) 64f else 74f)
         val bodyLp = body.layoutParams as LayoutParams
         bodyLp.width = bodyWidth
         if (currentSide.isLeft) {
-            bodyLp.gravity = Gravity.START or Gravity.TOP
+            bodyLp.gravity = Gravity.LEFT or Gravity.TOP
         } else {
-            bodyLp.gravity = Gravity.END or Gravity.TOP
+            bodyLp.gravity = Gravity.RIGHT or Gravity.TOP
         }
         body.layoutParams = bodyLp
 
@@ -270,11 +283,6 @@ class CapsuleView(
         bubbleView.text = "${session.title}  ·  ${session.subtitle}"
         bubbleView.setTextColor(if (darkTheme) Color.WHITE else Color.rgb(30, 32, 36))
 
-        val bMode = currentMode
-        val bDrawable = GlassSurfaceDrawable(
-            bMode, darkTheme, currentSide, blurActive,
-            context.resources.displayMetrics.density
-        )
         // 气泡四边统一圆角胶囊形：单独建圆角背景
         val bg = GradientDrawable()
         bg.shape = GradientDrawable.RECTANGLE
@@ -289,10 +297,10 @@ class CapsuleView(
         val heightPx = ScreenMetricsUtil.dp(context, 36f)
         val blp = LayoutParams(widthPx, heightPx)
         if (currentSide.isLeft) {
-            blp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            blp.gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
             blp.leftMargin = ScreenMetricsUtil.dp(context, 68f)
         } else {
-            blp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            blp.gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
             blp.rightMargin = ScreenMetricsUtil.dp(context, 68f)
         }
         bubbleView.layoutParams = blp
@@ -556,6 +564,9 @@ class CapsuleView(
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked != MotionEvent.ACTION_DOWN && touchMode != TouchMode.NONE) {
+            return true
+        }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX
@@ -568,7 +579,6 @@ class CapsuleView(
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (touchMode != TouchMode.NONE) return true
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
                 val outwardDx = if (currentSide.isLeft) -dx else dx
@@ -632,7 +642,6 @@ class CapsuleView(
                         val dx = event.rawX - downRawX
                         val outward = if (currentSide.isLeft) -dx else dx
                         val isUp = event.actionMasked == MotionEvent.ACTION_UP
-                        translationX = 0f
                         if (isUp && outward > ScreenMetricsUtil.dp(context, 34f)) {
                             callbacks.onOutsideSwipeTriggered()
                         } else {
@@ -669,6 +678,10 @@ class CapsuleView(
         cancelLongPressTimer()
         shimmerAnimator?.cancel()
         bubbleCollapseRunnable?.let { uiHandler.removeCallbacks(it) }
+        bubbleCollapseRunnable = null
+        bubbleView.animate().cancel()
+        btnPrimary.animate().cancel()
+        btnSecondary.animate().cancel()
         super.onDetachedFromWindow()
     }
 }

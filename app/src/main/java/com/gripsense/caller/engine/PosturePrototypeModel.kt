@@ -58,32 +58,39 @@ class PosturePrototypeModel {
         if (leftSamples.isEmpty() || rightSamples.isEmpty()) return false
         val weightsOk = (leftWeight >= 0.25 && rightWeight >= 0.25) || hasExplicitBothLocked()
         if (!weightsOk) return false
-        // 就绪判据必须与运行时距离同一把尺子（v9）：旧版允许“pitch 差>=0.25”就绪，
-        // 但距离里 pitch 权重只有 0.08，等于靠一个运行时几乎忽略的轴宣布可分。
-        // 现在要求两类中心在实际距离下分离，且分离大于类内散布，否则弃权而不是硬判。
+        // 就绪判据采用最近跨类原型距离 + roll 轴类内散布：多仰角/多握姿（如坐姿 + 竖握）
+        // 校准不再被全局质心的 pitch 差误判为“类内散布过大”。
+        val crossL = leftSamples.map { l ->
+            rightSamples.minOf { r -> dist(l.roll, l.pitch, r.roll, r.pitch) }
+        }.average().toFloat()
+        val crossR = rightSamples.map { r ->
+            leftSamples.minOf { l -> dist(r.roll, r.pitch, l.roll, l.pitch) }
+        }.average().toFloat()
+        val separation = (crossL + crossR) * 0.5f
         val ml = leftSamples.map { it.roll }.average().toFloat()
         val mr = rightSamples.map { it.roll }.average().toFloat()
-        val mpL = leftSamples.map { it.pitch }.average().toFloat()
-        val mpR = rightSamples.map { it.pitch }.average().toFloat()
-        val separation = dist(ml, mpL, mr, mpR)
-        val withinL = leftSamples.map { dist(it.roll, it.pitch, ml, mpL) }.average().toFloat()
-        val withinR = rightSamples.map { dist(it.roll, it.pitch, mr, mpR) }.average().toFloat()
-        return separation >= 0.035f && separation >= 0.9f * (withinL + withinR)
+        val withinRollL = leftSamples.map { abs(it.roll - ml) }.average().toFloat()
+        val withinRollR = rightSamples.map { abs(it.roll - mr) }.average().toFloat()
+        return separation >= 0.035f && separation >= 0.9f * (withinRollL + withinRollR)
     }
 
     /**
      * 校准质量分 0..100；样本不足返回 -1（界面显示「数据不足」而非假分）。
-     * 依据：双手中心分离度相对类内散布的比值——分离越大、散布越小，判手越可靠。
+     * 依据：双手跨类近邻分离度相对 roll 类内散布的比值——分离越大、散布越小，判手越可靠。
      */
     fun calibrationQuality(): Int = synchronized(lock) {
         if (leftSamples.isEmpty() || rightSamples.isEmpty()) return@synchronized -1
+        val crossL = leftSamples.map { l ->
+            rightSamples.minOf { r -> dist(l.roll, l.pitch, r.roll, r.pitch) }
+        }.average().toFloat()
+        val crossR = rightSamples.map { r ->
+            leftSamples.minOf { l -> dist(r.roll, r.pitch, l.roll, l.pitch) }
+        }.average().toFloat()
+        val separation = (crossL + crossR) * 0.5f
         val ml = leftSamples.map { it.roll }.average().toFloat()
         val mr = rightSamples.map { it.roll }.average().toFloat()
-        val mpL = leftSamples.map { it.pitch }.average().toFloat()
-        val mpR = rightSamples.map { it.pitch }.average().toFloat()
-        val separation = dist(ml, mpL, mr, mpR)
-        val within = (leftSamples.map { dist(it.roll, it.pitch, ml, mpL) }.average() +
-            rightSamples.map { dist(it.roll, it.pitch, mr, mpR) }.average()).toFloat()
+        val within = (leftSamples.map { abs(it.roll - ml) }.average() +
+            rightSamples.map { abs(it.roll - mr) }.average()).toFloat()
         if (within <= 0f) return@synchronized if (separation >= 0.035f) 100 else 20
         val ratio = separation / within
         // ratio≈0.9 为就绪门槛（约 55 分），ratio≥2.5 视为优秀（100 分）
@@ -182,8 +189,6 @@ class PosturePrototypeModel {
             if (!roll.isFinite() || !pitch.isFinite()) return
             val d = dtSec.coerceIn(0.001, 0.5)
             val list = if (side == HandSide.LEFT) leftSamples else rightSamples
-            if (side == HandSide.LEFT) leftWeight = (leftWeight + d).coerceAtMost(40.0)
-            else rightWeight = (rightWeight + d).coerceAtMost(40.0)
 
             // 已有显式校准模板时，离所有显式模板都远的在线样本大概率是误标（跨手点击/双手/桌面），拒绝（v9）
             val explicitList = list.filter { it.explicit }
@@ -191,16 +196,24 @@ class PosturePrototypeModel {
             val onlineList = list.filter { !it.explicit }
             val nearest = onlineList.minByOrNull { dist(it.roll, it.pitch, roll, pitch) }
             val alpha = (1.0 - exp(-d / 4.0)).toFloat().coerceIn(0.002f, 0.12f)
+            var accepted = false
             if (nearest != null && dist(nearest.roll, nearest.pitch, roll, pitch) < 0.09f) {
                 nearest.roll += (roll - nearest.roll) * alpha
                 nearest.pitch += (pitch - nearest.pitch) * alpha
                 nearest.weight = (nearest.weight + d.toFloat() * 2f).coerceAtMost(2.5f)
+                accepted = true
             } else if (onlineList.size < MAX_ONLINE_PER_SIDE) {
                 list.add(Sample(roll, pitch, d.toFloat().coerceAtLeast(0.05f), false))
+                accepted = true
             } else if (nearest != null && dist(nearest.roll, nearest.pitch, roll, pitch) < 0.12f) {
                 // 远距离样本不得把已有模板拖向另一只手的姿势区（v9）
                 nearest.roll += (roll - nearest.roll) * alpha
                 nearest.pitch += (pitch - nearest.pitch) * alpha
+                accepted = true
+            }
+            if (accepted) {
+                if (side == HandSide.LEFT) leftWeight = (leftWeight + d).coerceAtMost(40.0)
+                else rightWeight = (rightWeight + d).coerceAtMost(40.0)
             }
         }
     }
@@ -221,6 +234,8 @@ class PosturePrototypeModel {
         synchronized(lock) {
             leftSamples.removeAll { !it.explicit }
             rightSamples.removeAll { !it.explicit }
+            leftWeight = leftSamples.sumOf { it.weight.toDouble() }.coerceAtMost(40.0)
+            rightWeight = rightSamples.sumOf { it.weight.toDouble() }.coerceAtMost(40.0)
         }
     }
 

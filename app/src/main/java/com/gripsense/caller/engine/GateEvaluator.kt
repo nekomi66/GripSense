@@ -29,6 +29,19 @@ class GateEvaluator {
         isLandscapeScreen: Boolean,
         keyboardVisible: Boolean
     ): GateSnapshot {
+        if (!gx.isFinite() || !gy.isFinite() || !gz.isFinite()) {
+            return GateSnapshot(
+                status = if (keyboardVisible) GateStatus.KEYBOARD else GateStatus.FLAT,
+                allowTouch = !keyboardVisible,
+                allowTouchSwitch = !keyboardVisible,
+                allowImuSwitch = false,
+                allowStaticGravity = false,
+                gravityWeightCap = 0f,
+                pitchDeg = 90f,
+                lyingOffsetRatio = 0f
+            )
+        }
+
         val gNorm = hypot(hypot(gx.toDouble(), gy.toDouble()), gz.toDouble()).toFloat().coerceAtLeast(1f)
         val nx = gx / gNorm
         val ny = gy / gNorm
@@ -50,21 +63,7 @@ class GateEvaluator {
             )
         }
 
-        // 屏幕朝下（特定力 Z 分量为负且明显）：躺卧/俯视贴桌姿态
-        if (nz < -0.40f) {
-            return GateSnapshot(
-                status = GateStatus.LYING,
-                allowTouch = true,
-                allowTouchSwitch = true,
-                allowImuSwitch = true,
-                allowStaticGravity = false,
-                gravityWeightCap = 0f,
-                pitchDeg = tiltFromVerticalDeg,
-                lyingOffsetRatio = 0.06f
-            )
-        }
-
-        // 物理横屏（屏幕横屏配置或机身长轴近乎水平横放）
+        // 物理横屏（屏幕横屏配置或机身长轴近乎水平横放）：优先于 LYING 判定
         if (isLandscapeScreen || (abs(ny) < 0.34f && abs(nx) > 0.86f)) {
             return GateSnapshot(
                 status = GateStatus.HORIZ,
@@ -75,6 +74,22 @@ class GateEvaluator {
                 gravityWeightCap = 0f,
                 pitchDeg = tiltFromVerticalDeg,
                 lyingOffsetRatio = 0f
+            )
+        }
+
+        // 屏幕朝下（特定力 Z 分量为负且明显）：躺卧/俯视贴桌姿态；
+        // 完全朝下平放（nz < -0.93f）按平放禁用纯 IMU 切边（allowImuSwitch = false）
+        if (nz < -0.40f) {
+            val faceDownFlat = nz < -0.93f
+            return GateSnapshot(
+                status = GateStatus.LYING,
+                allowTouch = true,
+                allowTouchSwitch = true,
+                allowImuSwitch = !faceDownFlat,
+                allowStaticGravity = false,
+                gravityWeightCap = 0f,
+                pitchDeg = tiltFromVerticalDeg,
+                lyingOffsetRatio = 0.06f
             )
         }
 
@@ -92,7 +107,7 @@ class GateEvaluator {
             )
         }
 
-        val staticGravityOk = gyroMagnitude < 1.8f && tiltFromVerticalDeg <= 74f
+        val staticGravityOk = gyroMagnitude.isFinite() && gyroMagnitude < 1.8f && tiltFromVerticalDeg <= 74f
         return GateSnapshot(
             status = GateStatus.NORMAL,
             allowTouch = true,

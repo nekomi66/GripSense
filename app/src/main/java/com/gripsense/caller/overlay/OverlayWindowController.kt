@@ -1,6 +1,8 @@
 package com.gripsense.caller.overlay
 
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -47,12 +49,14 @@ class OverlayWindowController(private val context: Context) {
             }
         }
 
+    private val appContext: Context = context.applicationContext ?: context
     private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
     private val prefs = PrefsRepository(context)
     private val animator = CapsuleAnimator()
 
     private var capsuleView: CapsuleView? = null
     private var windowGen = 0
+    private var switchGen = 0
     private var dismissing = false
 
     fun displayedSessionId(): String? =
@@ -62,6 +66,7 @@ class OverlayWindowController(private val context: Context) {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var currentSession: CapsuleSession? = null
     private var activeSide: HandSide = prefs.defaultSide
+    private var pendingSide: HandSide? = null
     private var currentTargetRatio: Float = 0.62f
     private var currentYSourceTag: String = "历史热区"
     private var pressLocked: Boolean = false
@@ -74,8 +79,23 @@ class OverlayWindowController(private val context: Context) {
         refreshVisualOptions()
     }
 
+    private var componentCallbacksRegistered = false
+    private val componentCallbacks = object : ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            refreshConfiguration()
+        }
+
+        override fun onLowMemory() = Unit
+    }
+
     init {
         blurMonitor.start()
+        try {
+            appContext.registerComponentCallbacks(componentCallbacks)
+            componentCallbacksRegistered = true
+        } catch (_: Throwable) {
+            componentCallbacksRegistered = false
+        }
     }
 
     private val viewCallbacks = object : CapsuleView.Callbacks {
@@ -99,6 +119,12 @@ class OverlayWindowController(private val context: Context) {
         }
 
         override fun onOutsideSwipeCancelled() {
+            if (dismissing) return
+            if (pendingSide != null) {
+                switchGen++
+                pendingSide = null
+                currentSession = currentSession?.copy(side = activeSide)
+            }
             capsuleView?.let { animator.flingBack(it) }
         }
 
@@ -132,7 +158,7 @@ class OverlayWindowController(private val context: Context) {
 
     fun isShowing(): Boolean {
         val v = capsuleView
-        return v != null && v.parent != null
+        return v != null && v.parent != null && !dismissing
     }
 
     fun isPressLocked(): Boolean {
@@ -180,8 +206,13 @@ class OverlayWindowController(private val context: Context) {
         }
     }
 
+    private fun desiredWindowWidthPx(view: CapsuleView?): Int {
+        val useBubbleWidth = prefs.layoutModeB && !redactForDisplay && (view?.isShowingBubbleNow() != false)
+        return if (useBubbleWidth) windowTotalWidthPx() else bodyWidthPx()
+    }
+
     private fun offScreenOffsetX(side: HandSide): Float {
-        val winW = layoutParams?.width?.takeIf { it > 0 } ?: windowTotalWidthPx()
+        val winW = layoutParams?.width?.takeIf { it > 0 } ?: desiredWindowWidthPx(capsuleView)
         val widthPx = winW + edgeInsetPx() + ScreenMetricsUtil.dp(context, 24f)
         return if (side.isLeft) -widthPx.toFloat() else widthPx.toFloat()
     }
@@ -231,6 +262,14 @@ class OverlayWindowController(private val context: Context) {
         updateGestureExclusion()
     }
 
+    private fun cancelPendingSideSwitch(view: CapsuleView?) {
+        switchGen++
+        pendingSide = null
+        animator.cancelAll()
+        view?.translationX = 0f
+        currentSession = currentSession?.copy(side = activeSide)
+    }
+
     fun showSession(session: CapsuleSession, targetRatio: Float, ySourceTag: String) {
         val wasDismissing = dismissing
         windowGen++
@@ -241,8 +280,19 @@ class OverlayWindowController(private val context: Context) {
         if (existing != null && existing.parent != null) {
             val sameSession = currentSession?.sessionId == session.sessionId
             if (session.side != activeSide) {
-                switchToSide(session.side, targetRatio, ySourceTag, session)
+                if (pendingSide == session.side && sameSession) {
+                    updateSessionContent(session)
+                    return
+                }
+                if (switchToSide(session.side, targetRatio, ySourceTag, session)) {
+                    return
+                }
+                // 换边被拒绝（如按压锁定中），回落刷新当前侧会话内容而非丢弃更新
+                updateSessionContent(session.copy(side = activeSide))
                 return
+            }
+            if (pendingSide != null) {
+                cancelPendingSideSwitch(existing)
             }
             if (sameSession) {
                 // 同一会话仅内容刷新（如联系人补全/解锁），严禁改变 Y 位置（弹出即锁定 Y 轴）
@@ -261,7 +311,7 @@ class OverlayWindowController(private val context: Context) {
             if (lp != null) {
                 lp.gravity = gravityForSide(activeSide)
                 lp.x = edgeInsetPx()
-                lp.width = windowTotalWidthPx()
+                lp.width = desiredWindowWidthPx(existing)
                 applyWindowBlurFlags(lp)
             }
             applyTargetRatio(targetRatio)
@@ -276,6 +326,8 @@ class OverlayWindowController(private val context: Context) {
         val wm = windowManager ?: return
         removeWindowImmediate()
 
+        switchGen++
+        pendingSide = null
         activeSide = session.side
         currentSession = session
         currentYSourceTag = ySourceTag
@@ -288,11 +340,14 @@ class OverlayWindowController(private val context: Context) {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             format = PixelFormat.TRANSLUCENT
-            width = windowTotalWidthPx()
+            width = desiredWindowWidthPx(null)
             height = WindowManager.LayoutParams.WRAP_CONTENT
             gravity = gravityForSide(session.side)
             x = edgeInsetPx()
             y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         applyWindowBlurFlags(lp)
 
@@ -342,17 +397,19 @@ class OverlayWindowController(private val context: Context) {
     fun updateSessionContent(session: CapsuleSession) {
         val view = capsuleView ?: return
         currentSession = session
+        val displaySession = if (pendingSide != null) session.copy(side = activeSide) else session
         // 不触碰 lp.y 与 targetRatio，严格保持弹出即锁定
         view.bind(
-            session, redactForDisplay,
+            displaySession, redactForDisplay,
             CapsuleMaterialMode.fromName(prefs.materialModeName),
             isBlurActive(), prefs.layoutModeB,
-            shouldUseMicMute(session), animateShimmer = false
+            shouldUseMicMute(displaySession), animateShimmer = false
         )
     }
 
     /** 返回是否接受本次换边；宿主只应在接受后提交融合状态，避免状态分叉（v9）。 */
     fun switchToSide(targetSide: HandSide, newRatio: Float, ySourceTag: String, newSession: CapsuleSession? = null): Boolean {
+        if (dismissing) return false
         if (isPressLocked()) {
             com.gripsense.caller.statemachine.OverlayEventBus.post("手指按压锁定中，本次换边已被阻止")
             return false
@@ -360,27 +417,54 @@ class OverlayWindowController(private val context: Context) {
         val view = capsuleView
         val lp = layoutParams
         if (view == null || lp == null || view.parent == null) {
+            pendingSide = null
             activeSide = targetSide
+            return true
+        }
+        if (targetSide == activeSide) {
+            if (pendingSide != null) {
+                cancelPendingSideSwitch(view)
+            }
+            val reconciled = (newSession ?: currentSession)?.copy(side = activeSide)
+            if (reconciled != null) {
+                currentSession = reconciled
+                currentYSourceTag = ySourceTag
+                view.bind(
+                    reconciled, redactForDisplay,
+                    CapsuleMaterialMode.fromName(prefs.materialModeName),
+                    isBlurActive(), prefs.layoutModeB,
+                    shouldUseMicMute(reconciled), animateShimmer = false
+                )
+                applyTargetRatio(newRatio)
+            }
             return true
         }
         val sessionToBind = (newSession ?: currentSession)?.copy(side = targetSide) ?: return false
         currentSession = sessionToBind
         currentYSourceTag = ySourceTag
+        pendingSide = targetSide
+        val sGen = ++switchGen
 
         animator.switchAroundSide(
             view = view,
             oldSideOutOffsetX = offScreenOffsetX(activeSide),
             onSwapGravityAndPrepare = {
+                if (sGen != switchGen || capsuleView !== view || dismissing) {
+                    return@switchAroundSide 0f
+                }
                 activeSide = targetSide
+                pendingSide = null
+                val latestSession = (currentSession ?: sessionToBind).copy(side = targetSide)
+                currentSession = latestSession
                 view.bind(
-                    sessionToBind, redactForDisplay,
+                    latestSession, redactForDisplay,
                     CapsuleMaterialMode.fromName(prefs.materialModeName),
                     isBlurActive(), prefs.layoutModeB,
-                    shouldUseMicMute(sessionToBind), animateShimmer = false
+                    shouldUseMicMute(latestSession), animateShimmer = false
                 )
                 lp.gravity = gravityForSide(targetSide)
                 lp.x = edgeInsetPx()
-                lp.width = windowTotalWidthPx()
+                lp.width = desiredWindowWidthPx(view)
                 applyWindowBlurFlags(lp)
                 try {
                     windowManager?.updateViewLayout(view, lp)
@@ -391,6 +475,7 @@ class OverlayWindowController(private val context: Context) {
                 offScreenOffsetX(targetSide)
             },
             onDone = {
+                if (sGen != switchGen || capsuleView !== view || dismissing) return@switchAroundSide
                 updateGestureExclusion()
                 view.playLiquidShimmer()
             }
@@ -406,17 +491,18 @@ class OverlayWindowController(private val context: Context) {
     fun refreshVisualOptions() {
         val view = capsuleView ?: return
         val s = currentSession ?: return
+        val displaySession = if (pendingSide != null) s.copy(side = activeSide) else s
         // 只改视觉，绝不触碰 Y（弹出即锁定 Y 轴）
         view.bind(
-            s, redactForDisplay,
+            displaySession, redactForDisplay,
             CapsuleMaterialMode.fromName(prefs.materialModeName),
             isBlurActive(), prefs.layoutModeB,
-            shouldUseMicMute(s), animateShimmer = false
+            shouldUseMicMute(displaySession), animateShimmer = false
         )
         val lp = layoutParams
         if (lp != null) {
             lp.x = edgeInsetPx()
-            lp.width = windowTotalWidthPx()
+            lp.width = desiredWindowWidthPx(view)
             applyWindowBlurFlags(lp)
             try {
                 windowManager?.updateViewLayout(view, lp)
@@ -430,7 +516,7 @@ class OverlayWindowController(private val context: Context) {
      * 当握持手（如右手/左手）在当前侧边移动握持高度时，平滑跟随调整胶囊 Y 高度（防抖动，按压锁定时不移动）。
      */
     fun smoothUpdateGripY(targetRatio: Float, ySourceTag: String) {
-        if (pressLocked) return
+        if (isPressLocked()) return
         val view = capsuleView ?: return
         if (view.parent == null) return
         val clamped = ScreenMetricsUtil.clampTargetRatio(targetRatio)
@@ -458,6 +544,9 @@ class OverlayWindowController(private val context: Context) {
     fun dismissAnimated(reason: String? = null, onRemoved: (() -> Unit)? = null) {
         val view = capsuleView
         val gen = ++windowGen
+        switchGen++
+        pendingSide = null
+        currentSession = currentSession?.copy(side = activeSide)
         if (view == null || view.parent == null) {
             dismissing = false
             removeWindowImmediate()
@@ -519,7 +608,7 @@ class OverlayWindowController(private val context: Context) {
         container.setOnClickListener { hostCallbacks?.onEdgeHandleRestoreClicked() }
 
         val screenH = ScreenMetricsUtil.screenSize(context).y
-        val topY = (currentTargetRatio * screenH - h / 2f).toInt().coerceIn(0, screenH - h)
+        val topY = (currentTargetRatio * screenH - h / 2f).toInt().coerceIn(0, (screenH - h).coerceAtLeast(0))
         val lp = WindowManager.LayoutParams().apply {
             type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -531,6 +620,9 @@ class OverlayWindowController(private val context: Context) {
             gravity = gravityForSide(side)
             x = edgeInsetPx()
             y = topY
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         try {
             wm.addView(container, lp)
@@ -560,12 +652,18 @@ class OverlayWindowController(private val context: Context) {
     fun refreshConfiguration() {
         val view = capsuleView ?: return
         if (view.parent == null) return
-        resetLpWidthToBodyWidth()
+        val wasShowingBubble = view.isShowingBubbleNow()
         refreshVisualOptions()
+        if (!wasShowingBubble) {
+            view.hideBubbleImmediately()
+            resetLpWidthToBodyWidth()
+        }
         applyTargetRatio(currentTargetRatio)
     }
 
     fun removeWindowImmediate() {
+        switchGen++
+        pendingSide = null
         animator.cancelAll()
         val view = capsuleView
         if (view != null) {
@@ -589,6 +687,14 @@ class OverlayWindowController(private val context: Context) {
         removeWindowImmediate()
         hideEdgeHandle()
         blurMonitor.stop()
+        if (componentCallbacksRegistered) {
+            try {
+                appContext.unregisterComponentCallbacks(componentCallbacks)
+            } catch (_: Throwable) {
+            } finally {
+                componentCallbacksRegistered = false
+            }
+        }
     }
 
     companion object {

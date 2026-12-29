@@ -1,4 +1,4 @@
 -keep class com.gripsense.caller.overlay.** { *; }
 -keep class com.gripsense.caller.ipc.** { *; }
--keep class com.gripsense.caller.user.GripUserService { public <init>(); }
+-keep class com.gripsense.caller.user.GripUserService { public <init>(); public <init>(android.content.Context); }
 -keep class org.lsposed.hiddenapibypass.** { *; }

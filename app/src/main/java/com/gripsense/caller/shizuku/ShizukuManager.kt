@@ -30,9 +30,10 @@ import rikka.shizuku.Shizuku
 object ShizukuManager {
 
     const val REQUEST_PERMISSION_CODE = 7821
-    private const val USER_SERVICE_VERSION = 12
+    private const val USER_SERVICE_VERSION = GripUserService.PROTOCOL_VERSION
     private const val USER_SERVICE_TAG = "grip_touch_probe"
     private const val USER_SERVICE_PROCESS_SUFFIX = "grip_probe"
+    private val SAFE_PKG_REGEX = Regex("^[A-Za-z0-9._]+$")
 
     enum class ConnectionState {
         NOT_INSTALLED,
@@ -59,7 +60,10 @@ object ShizukuManager {
     var lastTouchMonitorStatus: String = "触控探针未启动"
         private set
 
+    @Volatile
     var statusListener: ((ConnectionState) -> Unit)? = null
+
+    @Volatile
     var snapshotListener: ((TouchFeatureSnapshot) -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -67,9 +71,20 @@ object ShizukuManager {
         java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "grip-shizuku-ipc").apply { isDaemon = true }
         }
+    private val retryLock = Any()
+
+    @Volatile
     private var initialized = false
+
+    @Volatile
     private var connectAttempts = 0
+
+    @Volatile
     private var retryRunnable: Runnable? = null
+
+    @Volatile
+    private var delayedRetryRunnable: Runnable? = null
+
     private var lastAutoPromptMs: Long = 0L
 
     @Volatile
@@ -133,15 +148,45 @@ object ShizukuManager {
                     return
                 }
                 val proxy = IGripUserService.Stub.asInterface(service)
+                val remoteVersion = try {
+                    proxy.protocolVersion
+                } catch (t: Throwable) {
+                    Log.w(App.TAG, "Failed to query UserService protocolVersion", t)
+                    -1
+                }
+                if (remoteVersion != GripUserService.PROTOCOL_VERSION) {
+                    Log.w(
+                        App.TAG,
+                        "UserService protocol mismatch: remote=$remoteVersion expected=${GripUserService.PROTOCOL_VERSION}, removing and rebinding"
+                    )
+                    remoteService = null
+                    bindingInProgress = false
+                    cancelRetry()
+                    try {
+                        Shizuku.unbindUserService(userServiceArgs, this, true)
+                    } catch (_: Throwable) {
+                    }
+                    connectAttempts++
+                    val ctx = appContext
+                    if (connectAttempts < 3 && ctx != null && isShizukuPermissionGranted()) {
+                        scheduleDelayedRetry(ctx, 500L)
+                    } else {
+                        setState(ConnectionState.DISCONNECTED)
+                    }
+                    return
+                }
+
                 remoteService = proxy
                 bindingInProgress = false
                 connectAttempts = 0
                 cancelRetry()
+                setState(ConnectionState.CONNECTED)
 
                 try {
                     proxy.registerCallback(callbackStub)
                 } catch (t: Throwable) {
                     Log.w(App.TAG, "registerCallback failed", t)
+                    onRemoteError(t)
                 }
                 val ctxRef = appContext
                 ioExecutor.execute {
@@ -153,7 +198,8 @@ object ShizukuManager {
                                 proxy.setHandModelMode(
                                     com.gripsense.caller.engine.HandModelModeRegistry.mode.name
                                 )
-                            } catch (_: Throwable) {
+                            } catch (t: Throwable) {
+                                onRemoteError(t)
                             }
                             val pm = ctxRef.getSystemService(PowerManager::class.java)
                             sendTransformToProxy(proxy, touchTransform)
@@ -164,10 +210,9 @@ object ShizukuManager {
                         lastTouchMonitorStatus = safeGetTouchStatus(proxy)
                     } catch (t: Throwable) {
                         Log.w(App.TAG, "UserService initial sync failed", t)
+                        onRemoteError(t)
                     }
                 }
-
-                setState(ConnectionState.CONNECTED)
             } catch (t: Throwable) {
                 Log.e(App.TAG, "onServiceConnected failed", t)
                 handleServiceLost(ConnectionState.DISCONNECTED)
@@ -291,9 +336,16 @@ object ShizukuManager {
         }
     }
 
-    @Synchronized
     fun connect(context: Context) {
+        connectInternal(context, isRetry = false)
+    }
+
+    @Synchronized
+    private fun connectInternal(context: Context, isRetry: Boolean) {
         appContext = context.applicationContext
+        if (!isRetry) {
+            connectAttempts = 0
+        }
         if (!isShizukuPermissionGranted()) {
             refreshStatus()
             if (pingBinderSafe()) requestPermission()
@@ -317,7 +369,9 @@ object ShizukuManager {
     private fun scheduleConnectTimeout() {
         cancelRetry()
         val r = Runnable {
-            retryRunnable = null
+            synchronized(retryLock) {
+                retryRunnable = null
+            }
             if (!isReady()) {
                 bindingInProgress = false
                 try {
@@ -327,19 +381,51 @@ object ShizukuManager {
                 connectAttempts++
                 val ctx = appContext
                 if (connectAttempts < 3 && ctx != null && isShizukuPermissionGranted()) {
-                    mainHandler.postDelayed({ connect(ctx) }, 800L)
+                    scheduleDelayedRetry(ctx, 800L)
                 } else {
                     setState(ConnectionState.DISCONNECTED)
                 }
             }
         }
-        retryRunnable = r
-        mainHandler.postDelayed(r, 4500L)
+        synchronized(retryLock) {
+            retryRunnable = r
+            mainHandler.postDelayed(r, 4500L)
+        }
+    }
+
+    private fun scheduleDelayedRetry(ctx: Context, delayMs: Long) {
+        val delayed = Runnable {
+            synchronized(retryLock) {
+                delayedRetryRunnable = null
+            }
+            connectInternal(ctx, isRetry = true)
+        }
+        synchronized(retryLock) {
+            delayedRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+            delayedRetryRunnable = delayed
+            mainHandler.postDelayed(delayed, delayMs)
+        }
     }
 
     private fun cancelRetry() {
-        retryRunnable?.let { mainHandler.removeCallbacks(it) }
-        retryRunnable = null
+        synchronized(retryLock) {
+            retryRunnable?.let { mainHandler.removeCallbacks(it) }
+            retryRunnable = null
+            delayedRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+            delayedRetryRunnable = null
+        }
+    }
+
+    private fun onRemoteError(t: Throwable) {
+        if (t is android.os.RemoteException) {
+            mainHandler.post {
+                try {
+                    Shizuku.unbindUserService(userServiceArgs, serviceConnection, false)
+                } catch (_: Throwable) {
+                }
+                handleServiceLost(ConnectionState.DISCONNECTED)
+            }
+        }
     }
 
     private fun handleServiceLost(newState: ConnectionState) {
@@ -372,7 +458,8 @@ object ShizukuManager {
         if (!isReady()) return false
         return try {
             remoteService?.isTouchMonitorRunning == true
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onRemoteError(t)
             false
         }
     }
@@ -380,7 +467,8 @@ object ShizukuManager {
     private fun safeGetTouchStatus(proxy: IGripUserService): String {
         return try {
             proxy.touchMonitorStatus ?: "状态未知"
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onRemoteError(t)
             "状态读取失败"
         }
     }
@@ -390,6 +478,7 @@ object ShizukuManager {
         return try {
             s.touchSnapshot
         } catch (t: Throwable) {
+            onRemoteError(t)
             handleServiceLost(ConnectionState.DISCONNECTED)
             null
         }
@@ -417,6 +506,7 @@ object ShizukuManager {
                 }
                 lastTouchMonitorStatus = safeGetTouchStatus(s)
             } catch (t: Throwable) {
+                onRemoteError(t)
                 mainHandler.post { handleServiceLost(ConnectionState.DISCONNECTED) }
             }
         }
@@ -430,7 +520,8 @@ object ShizukuManager {
         ioExecutor.execute {
             try {
                 sendTransformToProxy(s, transform)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onRemoteError(t)
             }
         }
     }
@@ -442,7 +533,8 @@ object ShizukuManager {
         ioExecutor.execute {
             try {
                 s.setHandModelMode(mode.name)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onRemoteError(t)
             }
         }
     }
@@ -456,7 +548,8 @@ object ShizukuManager {
         ioExecutor.execute {
             try {
                 s.setKeyboardVisible(visible)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onRemoteError(t)
             }
         }
     }
@@ -466,7 +559,8 @@ object ShizukuManager {
         ioExecutor.execute {
             try {
                 s.resetTouchMemory(factor)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onRemoteError(t)
             }
         }
     }
@@ -481,7 +575,12 @@ object ShizukuManager {
             return
         }
         ioExecutor.execute {
-            val running = try { s.isTouchMonitorRunning } catch (_: Throwable) { false }
+            val running = try {
+                s.isTouchMonitorRunning
+            } catch (t: Throwable) {
+                onRemoteError(t)
+                false
+            }
             val text = safeGetTouchStatus(s)
             lastTouchMonitorStatus = text
             mainHandler.post { onResult(running, text) }
@@ -498,7 +597,12 @@ object ShizukuManager {
             return
         }
         ioExecutor.execute {
-            val kb = try { s.isInputMethodShown } catch (_: Throwable) { false }
+            val kb = try {
+                s.isInputMethodShown
+            } catch (t: Throwable) {
+                onRemoteError(t)
+                false
+            }
             mainHandler.post { onResult(kb) }
         }
     }
@@ -507,7 +611,8 @@ object ShizukuManager {
         val s = remoteService ?: return null
         return try {
             s.foregroundPackage?.takeIf { it.isNotBlank() }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onRemoteError(t)
             null
         }
     }
@@ -516,7 +621,8 @@ object ShizukuManager {
         val s = remoteService ?: return false
         return try {
             s.isInputMethodShown
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onRemoteError(t)
             false
         }
     }
@@ -525,7 +631,8 @@ object ShizukuManager {
         val s = remoteService ?: return false
         return try {
             s.sendKeyEvent(keyCode)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onRemoteError(t)
             false
         }
     }
@@ -534,7 +641,8 @@ object ShizukuManager {
         val s = remoteService ?: return false
         return try {
             s.telecomAction(action)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onRemoteError(t)
             false
         }
     }
@@ -543,7 +651,8 @@ object ShizukuManager {
         val s = remoteService ?: return null
         return try {
             s.executeShell(command)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onRemoteError(t)
             null
         }
     }
@@ -554,8 +663,8 @@ object ShizukuManager {
     fun silentGrantAll(context: Context): String {
         val s = remoteService ?: return "Shizuku 未连接，无法执行静默授权"
         val pkg = context.packageName
+        if (!SAFE_PKG_REGEX.matches(pkg)) return "包名非法，无法执行静默授权"
         val flat = "$pkg/com.gripsense.caller.service.IncomingNotificationListenerService"
-        val script = StringBuilder()
         val permissions = arrayListOf(
             "android.permission.READ_PHONE_STATE",
             "android.permission.ANSWER_PHONE_CALLS",
@@ -565,35 +674,99 @@ object ShizukuManager {
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             permissions.add("android.permission.POST_NOTIFICATIONS")
         }
-        for (p in permissions) {
-            script.append("pm grant $pkg $p; ")
-        }
-        script.append("appops set $pkg ANSWER_PHONE_CALLS allow; ")
-        script.append("appops set $pkg CALL_PHONE allow; ")
-        script.append("appops set $pkg SYSTEM_ALERT_WINDOW allow; ")
-        script.append("cmd notification allow_listener $flat; ")
-        script.append("dumpsys deviceidle whitelist +$pkg; ")
-        script.append("echo GRANT_DONE;")
+
+        var succeeded = 0
+        var failed = 0
+        var criticalFailed = 0
+        val failedItems = ArrayList<String>()
 
         return try {
-            val out = s.executeShell(script.toString()) ?: ""
-            if (out.contains("GRANT_DONE")) {
-                "已通过 Shizuku 静默授予：电话/接听挂断/通讯录${if (android.os.Build.VERSION.SDK_INT >= 33) "/通知" else ""}权限、悬浮窗、通知监听与电池白名单"
-            } else {
-                "执行返回：${out.take(120)}"
+            for (p in permissions) {
+                val out = s.executeShell("pm grant $pkg $p && echo __GRANT_OK__") ?: ""
+                if (out.contains("__GRANT_OK__")) {
+                    succeeded++
+                } else {
+                    failed++
+                    criticalFailed++
+                    failedItems.add(p.substringAfterLast('.'))
+                }
             }
+
+            // 辅助 appops（部分 ROM 可能无此 op，不计入关键失败）
+            for (op in listOf("ANSWER_PHONE_CALLS", "CALL_PHONE")) {
+                val out = s.executeShell("appops set $pkg $op allow && echo __GRANT_OK__") ?: ""
+                if (out.contains("__GRANT_OK__")) {
+                    succeeded++
+                } else {
+                    failed++
+                    failedItems.add("appops:$op")
+                }
+            }
+
+            if (s.silentGrantOverlay()) {
+                succeeded++
+            } else {
+                failed++
+                criticalFailed++
+                failedItems.add("悬浮窗")
+            }
+
+            if (s.silentGrantNotificationListener(flat)) {
+                succeeded++
+            } else {
+                failed++
+                criticalFailed++
+                failedItems.add("通知监听")
+            }
+
+            if (s.silentAddBatteryWhitelist(pkg)) {
+                succeeded++
+            } else {
+                failed++
+                failedItems.add("电池白名单")
+            }
+
+            when {
+                failed == 0 ->
+                    "已通过 Shizuku 静默授予：电话/接听挂断/通讯录${if (android.os.Build.VERSION.SDK_INT >= 33) "/通知" else ""}权限、悬浮窗、通知监听与电池白名单"
+                criticalFailed == 0 ->
+                    "核心权限已静默授予（成功 $succeeded 项，非关键项跳过 $failed 项：${failedItems.take(3).joinToString(", ")}）"
+                else ->
+                    "部分授权失败（成功 $succeeded 项，失败 $failed 项：${failedItems.take(4).joinToString(", ")}）"
+            }
+        } catch (t: android.os.RemoteException) {
+            onRemoteError(t)
+            "静默授权失败：Shizuku 连接已断开"
         } catch (t: Throwable) {
             "静默授权异常：${t.javaClass.simpleName}"
         }
     }
 
     fun release() {
-        try {
-            if (remoteService != null) {
-                Shizuku.unbindUserService(userServiceArgs, serviceConnection, true)
+        cancelRetry()
+        bindingInProgress = false
+        connectAttempts = 0
+        statusListener = null
+        snapshotListener = null
+        val svc = remoteService
+        remoteService = null
+        if (svc != null) {
+            try {
+                svc.unregisterCallback(callbackStub)
+            } catch (_: Throwable) {
             }
+            try {
+                Shizuku.unbindUserService(userServiceArgs, serviceConnection, true)
+            } catch (_: Throwable) {
+            }
+        }
+        try {
+            Shizuku.removeRequestPermissionResultListener(permissionListener)
+            Shizuku.removeBinderReceivedListener(binderReceivedListener)
+            Shizuku.removeBinderDeadListener(binderDeadListener)
         } catch (_: Throwable) {
         }
-        remoteService = null
+        initialized = false
+        state = ConnectionState.DISCONNECTED
     }
 }

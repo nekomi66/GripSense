@@ -99,7 +99,7 @@ class GripPoseCapture(
         // 逼用户刻意后仰摆姿势，模板与日常来电握姿系统性不一致。现只排除屏幕明显朝下、
         // 平放桌面和近乎横放，日常竖握/微后仰都可采。
         val tiltDeg = Math.toDegrees(acos(abs(ny).toDouble().coerceIn(0.0, 1.0))).toFloat()
-        val positionOk = nz > -0.15f && nz < 0.94f && tiltDeg in 3f..72f
+        val positionOk = nz > -0.15f && nz < 0.94f && tiltDeg <= 72f
 
         if (!positionOk) {
             // 离开手持位置时不采样本；若尚未开始正式稳定采样，回到等待握持提示

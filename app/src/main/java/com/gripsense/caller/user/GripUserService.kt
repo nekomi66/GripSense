@@ -8,6 +8,7 @@ import com.gripsense.caller.ipc.ITouchFeatureCallback
 import com.gripsense.caller.ipc.TouchFeatureSnapshot
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.lang.reflect.Method
+import kotlin.system.exitProcess
 
 /**
  * Shizuku UserService（严格按官方规范）：
@@ -35,6 +36,7 @@ class GripUserService : IGripUserService.Stub {
     private val extractor = TouchFeatureExtractor()
     private val windowProbe = ForegroundWindowProbe()
     private val callbacks = android.os.RemoteCallbackList<ITouchFeatureCallback>()
+    private val callbackLock = Any()
 
     private val reader = InputEventStreamReader(extractor) {
         pushLatestSnapshot()
@@ -65,6 +67,30 @@ class GripUserService : IGripUserService.Stub {
         Thread(r, "grip-touch-control").apply { isDaemon = true }
     }
 
+    override fun destroy() {
+        clientWantsTouch = false
+        windowProbe.screenInteractive = false
+        try {
+            windowProbe.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            reader.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            synchronized(callbackLock) {
+                callbacks.kill()
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            touchControlExecutor.shutdownNow()
+        } catch (_: Throwable) {
+        }
+        exitProcess(0)
+    }
+
     override fun startTouchMonitor(): Boolean {
         clientWantsTouch = true
         windowProbe.screenInteractive = true
@@ -73,7 +99,7 @@ class GripUserService : IGripUserService.Stub {
             if (!clientWantsTouch) return@execute
             val now = SystemClock.elapsedRealtime()
             // 上次启动失败（如 SELinux 全面拒绝节点）后 10s 内不重复 fork getevent 尝试，避免空耗功耗
-            if (now - lastTouchStartFailMs < 10_000L) return@execute
+            if (lastTouchStartFailMs > 0L && now - lastTouchStartFailMs < 10_000L) return@execute
             try {
                 val ok = reader.start()
                 if (ok) lastTouchStartFailMs = 0L else lastTouchStartFailMs = now
@@ -175,18 +201,29 @@ class GripUserService : IGripUserService.Stub {
     }
 
     override fun silentGrantNotificationListener(componentFlat: String): Boolean {
-        val out = ShellCommandRunner.run("cmd notification allow_listener $componentFlat", 2500L)
-        return !out.startsWith("ERR:") && !out.contains("Exception", ignoreCase = true)
+        if (!SAFE_ARG_REGEX.matches(componentFlat)) return false
+        val res = ShellCommandRunner.runArgs(
+            listOf("cmd", "notification", "allow_listener", componentFlat),
+            2500L
+        )
+        return res.exitCode == 0 && !res.output.contains("Exception", ignoreCase = true)
     }
 
     override fun silentGrantOverlay(): Boolean {
-        val out = ShellCommandRunner.run("appops set com.gripsense.caller SYSTEM_ALERT_WINDOW allow", 2000L)
-        return !out.startsWith("ERR:")
+        val res = ShellCommandRunner.runArgs(
+            listOf("appops", "set", "com.gripsense.caller", "SYSTEM_ALERT_WINDOW", "allow"),
+            2000L
+        )
+        return res.exitCode == 0
     }
 
     override fun silentAddBatteryWhitelist(packageName: String): Boolean {
-        val out = ShellCommandRunner.run("dumpsys deviceidle whitelist +$packageName", 2000L)
-        return !out.startsWith("ERR:")
+        if (!SAFE_ARG_REGEX.matches(packageName)) return false
+        val res = ShellCommandRunner.runArgs(
+            listOf("dumpsys", "deviceidle", "whitelist", "+$packageName"),
+            2000L
+        )
+        return res.exitCode == 0
     }
 
     override fun sendKeyEvent(keyCode: Int): Boolean {
@@ -241,22 +278,24 @@ class GripUserService : IGripUserService.Stub {
     private fun pushLatestSnapshot() {
         val now = SystemClock.elapsedRealtime()
         val snap = TouchFeatureSnapshot.fromData(extractor.getFeatureData(now))
-        var began = false
-        try {
-            val n = callbacks.beginBroadcast()
-            began = true
-            for (i in 0 until n) {
-                try {
-                    callbacks.getBroadcastItem(i).onTouchSnapshotChanged(snap)
-                } catch (_: Throwable) {
+        synchronized(callbackLock) {
+            var began = false
+            try {
+                val n = callbacks.beginBroadcast()
+                began = true
+                for (i in 0 until n) {
+                    try {
+                        callbacks.getBroadcastItem(i).onTouchSnapshotChanged(snap)
+                    } catch (_: Throwable) {
+                    }
                 }
-            }
-        } catch (_: Throwable) {
-        } finally {
-            if (began) {
-                try {
-                    callbacks.finishBroadcast()
-                } catch (_: Throwable) {
+            } catch (_: Throwable) {
+            } finally {
+                if (began) {
+                    try {
+                        callbacks.finishBroadcast()
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         }
@@ -264,5 +303,6 @@ class GripUserService : IGripUserService.Stub {
 
     companion object {
         const val PROTOCOL_VERSION: Int = 13
+        private val SAFE_ARG_REGEX = Regex("^[A-Za-z0-9._/]+$")
     }
 }

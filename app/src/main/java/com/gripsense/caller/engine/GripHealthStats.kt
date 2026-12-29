@@ -222,42 +222,58 @@ class GripHealthStats(
     // ---------- 序列化（供 PrefsRepository 存一个字符串） ----------
 
     /**
-     * 紧凑编码当日状态。格式 v1，分号分隔，小时桶逗号分隔。
+     * 紧凑编码当日状态。格式 v2（兼容 v1 解码），分号分隔，小时桶逗号分隔。
      * 注意：恢复后活跃租约不保留（进程重启后需新的触摸活跃才继续计时），
      * 这是刻意的防误统计：重启间隔不应被算成握持。
      */
     fun encode(): String {
         val hourly = hourlyActiveMs.joinToString(",")
         return listOf(
-            "v1", dayKey, leftMs, rightMs, switchCount, hourly,
+            "v2", dayKey, leftMs, rightMs, switchCount, hourly,
             currentSide.name, streakActiveMs, longestStreakMs, sessionActiveMs,
-            lastSwitchReminderMs, lastBreakReminderMs
+            lastSwitchReminderMs, lastBreakReminderMs, lastActiveEndMs
         ).joinToString(";")
     }
 
-    /** 从 [encode] 的字符串恢复；格式不符时静默保持空状态，返回是否成功。 */
+    /** 从 [encode] 的字符串恢复；格式不符时静默保持原状态（原子解析），返回是否成功。 */
     fun decode(text: String?): Boolean {
         if (text.isNullOrBlank()) return false
         return try {
             val p = text.split(";")
-            if (p.size != 12 || p[0] != "v1") return false
-            dayKey = p[1].toLong()
-            leftMs = p[2].toLong().coerceAtLeast(0)
-            rightMs = p[3].toLong().coerceAtLeast(0)
-            switchCount = p[4].toInt().coerceAtLeast(0)
-            val hourly = p[5].split(",").map { it.toLong().coerceAtLeast(0) }
-            if (hourly.size != 24) return false
-            hourly.forEachIndexed { i, v -> hourlyActiveMs[i] = v }
-            currentSide = GripSide.valueOf(p[6])
-            streakActiveMs = p[7].toLong().coerceAtLeast(0)
-            longestStreakMs = p[8].toLong().coerceAtLeast(0)
-            sessionActiveMs = p[9].toLong().coerceAtLeast(0)
-            lastSwitchReminderMs = p[10].toLong()
-            lastBreakReminderMs = p[11].toLong()
+            val isV2 = p.size == 13 && p[0] == "v2"
+            val isV1 = p.size == 12 && p[0] == "v1"
+            if (!isV2 && !isV1) return false
+
+            val parsedDayKey = p[1].toLong()
+            val parsedLeftMs = p[2].toLong().coerceAtLeast(0)
+            val parsedRightMs = p[3].toLong().coerceAtLeast(0)
+            val parsedSwitchCount = p[4].toInt().coerceAtLeast(0)
+            val parsedHourly = p[5].split(",").map { it.toLong().coerceAtLeast(0) }
+            if (parsedHourly.size != 24) return false
+            val parsedSide = GripSide.valueOf(p[6])
+            val parsedStreakMs = p[7].toLong().coerceAtLeast(0)
+            val parsedLongestStreakMs = p[8].toLong().coerceAtLeast(0)
+            val parsedSessionMs = if (isV2) p[9].toLong().coerceAtLeast(0) else 0L
+            val parsedLastSwitchRemMs = p[10].toLong()
+            val parsedLastBreakRemMs = p[11].toLong()
+            val parsedLastActiveEndMs = if (isV2) p[12].toLong() else Long.MIN_VALUE / 4
+
+            // 全部解析校验通过后再原子写入实例状态
+            dayKey = parsedDayKey
+            leftMs = parsedLeftMs
+            rightMs = parsedRightMs
+            switchCount = parsedSwitchCount
+            parsedHourly.forEachIndexed { i, v -> hourlyActiveMs[i] = v }
+            currentSide = parsedSide
+            streakActiveMs = parsedStreakMs
+            longestStreakMs = parsedLongestStreakMs
+            sessionActiveMs = parsedSessionMs
+            lastSwitchReminderMs = parsedLastSwitchRemMs
+            lastBreakReminderMs = parsedLastBreakRemMs
             // 恢复后不继承活跃租约与计时锚点，下一个事件重新起算。
             activeUntilMs = Long.MIN_VALUE
             lastTickMs = Long.MIN_VALUE
-            lastActiveEndMs = Long.MIN_VALUE / 4
+            lastActiveEndMs = parsedLastActiveEndMs
             pendingSide = GripSide.UNKNOWN
             true
         } catch (_: Exception) {
@@ -307,6 +323,7 @@ class GripHealthStats(
                     Long.MAX_VALUE
                 }
                 if (confirmAt <= cursor) {
+                    rollDayIfNeeded(cursor)
                     maybeConfirmPending(cursor)
                     continue
                 }
@@ -318,7 +335,10 @@ class GripHealthStats(
                 val dur = segEnd - cursor
                 if (dur > 0) accrue(dur, hourOf(cursor))
                 cursor = segEnd
-                if (cursor >= confirmAt) maybeConfirmPending(cursor)
+                if (cursor >= confirmAt) {
+                    rollDayIfNeeded(cursor)
+                    maybeConfirmPending(cursor)
+                }
             }
             lastActiveEndMs = activeEnd
             // 活跃段结束后若已闲置足够久，连续使用计时清零（视为已休息）。

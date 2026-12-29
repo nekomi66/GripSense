@@ -129,8 +129,9 @@ class CallActionExecutor(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun callTelecomAccept(): Boolean {
         if (!hasPermission(Manifest.permission.ANSWER_PHONE_CALLS)) return false
+        val tm = telecomManager ?: return false
         return try {
-            telecomManager?.acceptRingingCall()
+            tm.acceptRingingCall()
             true
         } catch (_: Throwable) {
             false

@@ -54,7 +54,10 @@ object YAxisEstimator {
 
             // 兼容旧快照：全局掌肉抓拍（同侧匹配，或未分离左右握位且允许近期触点优先时）
             val legacyPalmFallback = snapshot.leftGripYNorm < 0f && snapshot.rightGripYNorm < 0f && allowRecentTouchPriority
-            if (snapshot.hasPalmContact && (snapshot.palmIsLeft == side.isLeft || legacyPalmFallback)) {
+            val palmFresh = snapshot.hasPalmContact &&
+                snapshot.palmYNorm in 0.08f..0.96f &&
+                (snapshot.palmLastMs <= 0L || (nowElapsedMs - snapshot.palmLastMs) <= 3500L)
+            if (palmFresh && (snapshot.palmIsLeft == side.isLeft || legacyPalmFallback)) {
                 val targetYPx = snapshot.palmYNorm * h - palmOffsetPx.toFloat()
                 val ratio = (targetYPx / h).coerceIn(MIN_RATIO, MAX_RATIO)
                 return Pair(ratio, "掌触抓拍")

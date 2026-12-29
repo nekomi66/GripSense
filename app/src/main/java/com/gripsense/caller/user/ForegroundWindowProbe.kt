@@ -74,7 +74,7 @@ class ForegroundWindowProbe {
         val out = ShellCommandRunner.run(
             "dumpsys input_method 2>/dev/null | grep -E 'mInputShown|mIsInputViewShown|mImeWindowVis'; " +
                 "echo __WIN_SPLIT__; " +
-                "dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp'",
+                "dumpsys window displays 2>/dev/null | grep -E 'mDisplayId=|mCurrentFocus|mFocusedApp|Window #[0-9]|mAttrs=|fl=|mSystemUiVisibility|mRequestedVisibleTypes'",
             1400L
         )
         if (out.isBlank() || out.trimStart().startsWith("ERR:")) {
@@ -86,31 +86,102 @@ class ForegroundWindowProbe {
         if (parts.size > 1) parseWindowDump(parts[1])
     }
 
-    private val imeVisRegex = Regex("""mImeWindowVis=(0x[0-9a-fA-F]+|\d+)""")
+    private val displayIdRegex = Regex("""mDisplayId=(\d+)""")
+    private val pkgRegex = Regex("""([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)/(?:[A-Za-z0-9_.$]+)""")
+    private val windowNoSlashPkgRegex = Regex("""Window\{[^}]*\bu\d+\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\s*\}""")
+    private val windowHashRegex = Regex("""Window\{([0-9a-fA-F]+)\b""")
+    private val flHexRegex = Regex("""\bfl=0x([0-9a-fA-F]+)""")
+    private val sysUiVisRegex = Regex("""mSystemUiVisibility=0x([0-9a-fA-F]+)""")
+    private val reqVisIntRegex = Regex("""mRequestedVisibleTypes=(-?0x[0-9a-fA-F]+|-?\d+)""")
+
+    private fun extractPackageName(line: String): String? {
+        pkgRegex.find(line)?.let { return it.groupValues[1] }
+        windowNoSlashPkgRegex.find(line)?.let { return it.groupValues[1] }
+        return null
+    }
+
+    private fun isLineFullscreenIndicator(line: String): Boolean {
+        if (line.contains("fl=") && (line.contains("FULLSCREEN") || line.contains("FLAG_FULLSCREEN"))) {
+            return true
+        }
+        flHexRegex.find(line)?.let { m ->
+            val flags = m.groupValues[1].toLongOrNull(16) ?: 0L
+            if ((flags and 0x400L) != 0L) return true
+        }
+        sysUiVisRegex.find(line)?.let { m ->
+            val vis = m.groupValues[1].toLongOrNull(16) ?: 0L
+            // SYSTEM_UI_FLAG_FULLSCREEN (0x4) | IMMERSIVE (0x800) | IMMERSIVE_STICKY (0x1000)
+            if ((vis and 0x1804L) != 0L) return true
+        }
+        if (line.contains("mRequestedVisibleTypes=")) {
+            if (line.contains("statusBars=false")) return true
+            reqVisIntRegex.find(line)?.let { m ->
+                val raw = m.groupValues[1]
+                val mask = when {
+                    raw.startsWith("-0x", ignoreCase = true) -> raw.substring(3).toLongOrNull(16)?.unaryMinus()
+                    raw.startsWith("0x", ignoreCase = true) -> raw.substring(2).toLongOrNull(16)
+                    else -> raw.toLongOrNull()
+                }
+                // bit 0 represents statusBars in WindowInsets.Type; 0 means status bar hidden
+                if (mask != null && (mask and 1L) == 0L) return true
+            }
+        }
+        return false
+    }
 
     private fun parseWindowDump(text: String) {
+        var inDisplay0 = true
         var pkgFromFocus = ""
         var sawFocusLine = false
-        val pkgRegex = Regex("""([A-Za-z0-9_.]+)/(?:[A-Za-z0-9_.$]+)""")
+        var focusWindowHash: String? = null
+        var inFocusedWindow = false
+        var focusedFullscreen = false
+
         for (rawLine in text.lineSequence()) {
             val line = rawLine.trim()
+            val dispMatch = displayIdRegex.find(line)
+            if (dispMatch != null) {
+                val id = dispMatch.groupValues[1].toIntOrNull()
+                inDisplay0 = (id == 0)
+                inFocusedWindow = false
+                continue
+            }
+            if (!inDisplay0) continue
+
             if (line.contains("mCurrentFocus") || line.contains("mFocusedApp")) {
                 sawFocusLine = true
-                val m = pkgRegex.find(line)
-                if (m != null) {
-                    val candidate = m.groupValues[1]
-                    if (!candidate.contains("systemui") && candidate != "android") {
-                        pkgFromFocus = candidate
-                    }
+                if (line.contains("mCurrentFocus")) {
+                    windowHashRegex.find(line)?.let { focusWindowHash = it.groupValues[1] }
                 }
+                val candidate = extractPackageName(line)
+                if (candidate != null && !candidate.contains("systemui") && candidate != "android") {
+                    pkgFromFocus = candidate
+                }
+                continue
+            }
+
+            if (line.startsWith("Window #")) {
+                inFocusedWindow = when {
+                    focusWindowHash != null -> line.contains("Window{$focusWindowHash ")
+                    pkgFromFocus.isNotEmpty() -> line.contains(pkgFromFocus)
+                    else -> false
+                }
+                continue
+            }
+
+            if (inFocusedWindow && !focusedFullscreen && isLineFullscreenIndicator(line)) {
+                focusedFullscreen = true
             }
         }
         if (sawFocusLine) cachedForegroundPkg = pkgFromFocus
-        cachedFullscreen = pkgFromFocus.isNotEmpty() && !freshProbeKeyboard() && text.contains("FULLSCREEN")
+        cachedFullscreen = pkgFromFocus.isNotEmpty() && !freshProbeKeyboard() && focusedFullscreen
     }
 
     private fun parseKeyboardDump(text: String) {
-        if (text.isBlank()) return
+        if (text.isBlank()) {
+            clearProbeKeyboard()
+            return
+        }
         var sawField = false
         var shown = false
         for (line in text.lineSequence()) {

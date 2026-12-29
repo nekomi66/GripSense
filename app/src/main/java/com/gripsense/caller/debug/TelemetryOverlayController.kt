@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
-import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowManager
@@ -16,14 +18,29 @@ import android.widget.TextView
 class TelemetryOverlayController(private val context: Context) {
 
     private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
     private var tv: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
 
     fun isShowing(): Boolean = tv?.parent != null
 
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
     fun show(initialText: String) {
+        runOnMain { showOnMain(initialText) }
+    }
+
+    private fun showOnMain(initialText: String) {
+        if (!Settings.canDrawOverlays(context)) return
         if (isShowing()) {
-            update(initialText)
+            updateOnMain(initialText)
             return
         }
         val wm = windowManager ?: return
@@ -72,19 +89,32 @@ class TelemetryOverlayController(private val context: Context) {
     }
 
     fun update(text: String) {
+        runOnMain { updateOnMain(text) }
+    }
+
+    private fun updateOnMain(text: String) {
         val view = tv ?: return
         if (view.parent != null) view.text = text
     }
 
     fun hide() {
-        val view = tv
-        if (view != null) {
+        runOnMain { hideOnMain() }
+    }
+
+    private fun hideOnMain() {
+        val view = tv ?: return
+        var removed = view.parent == null
+        if (!removed) {
             try {
-                if (view.parent != null) windowManager?.removeViewImmediate(view)
+                windowManager?.removeView(view)
+                removed = true
             } catch (_: Throwable) {
+                removed = view.parent == null
             }
         }
-        tv = null
-        lp = null
+        if (removed) {
+            tv = null
+            lp = null
+        }
     }
 }

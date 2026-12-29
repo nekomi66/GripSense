@@ -24,6 +24,7 @@ object CloudCenter {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private const val USER_AGENT = "GripSense-Android"
+    private val SHA256_HEX = Regex("""^[0-9a-fA-F]{64}$""")
 
     private data class HttpResult(val code: Int, val body: String)
 
@@ -54,7 +55,7 @@ object CloudCenter {
         429 -> "请求过于频繁（HTTP 429），请稍后再试"
         else -> {
             val rate = try {
-                JSONObject(body).optString("message").take(80)
+                JSONObject(body).optStringSafe("message").take(80)
             } catch (_: Throwable) {
                 ""
             }
@@ -122,17 +123,22 @@ object CloudCenter {
             return CloudResult.Failure("更新元数据格式异常")
         }
 
-        val rawVersionName = json.optString("versionName").trim()
-        val tag = json.optString("tag").trim().ifBlank {
+        val rawVersionName = json.optStringSafe("versionName").trim()
+        val tag = json.optStringSafe("tag").trim().ifBlank {
             if (rawVersionName.isNotBlank()) "v${rawVersionName.substringBefore("-")}" else ""
         }
-        val apkName = json.optString("apk").trim()
+        val apkName = json.optStringSafe("apk").trim()
         val versionName = rawVersionName.ifBlank { tag.removePrefix("v") }
         if (tag.isBlank() || !CloudUrls.isSafeSegment(tag) ||
             apkName.isBlank() || !CloudUrls.isSafeSegment(apkName) ||
             !apkName.endsWith(".apk", ignoreCase = true)
         ) {
             return CloudResult.Failure("更新元数据缺少有效的 tag 或 apk 文件名")
+        }
+
+        val sha256 = json.optStringSafe("sha256").trim()
+        if (!SHA256_HEX.matches(sha256)) {
+            return CloudResult.Failure("更新元数据缺少有效的 SHA-256 校验值")
         }
 
         val versionCode = json.optLong("versionCode", 0L)
@@ -147,7 +153,7 @@ object CloudCenter {
         val githubUrl = CloudUrls.githubDownloadUrl(tag, apkName)
             ?: return CloudResult.Failure("更新元数据中的下载路径无效")
         val proxyUrl = if (proxyBase != null) CloudUrls.proxyDownloadUrl(proxyBase, tag, apkName) else null
-        val notes = json.optString("notes").trim().ifBlank { "本次更新包含界面优化与问题修复。" }
+        val notes = json.optStringSafe("notes").trim().ifBlank { "本次更新包含界面优化与问题修复。" }
         return CloudResult.Success(
             ReleaseUpdate(
                 versionCode = versionCode,
@@ -155,11 +161,11 @@ object CloudCenter {
                 tagName = tag,
                 apkUrl = proxyUrl ?: githubUrl,
                 apkName = apkName,
-                sha256 = json.optString("sha256").trim().takeIf { it.isNotBlank() },
+                sha256 = sha256,
                 sizeBytes = json.optLong("size", 0L),
                 notes = notes.take(6000),
                 htmlUrl = CloudUrls.releasePageUrl(tag),
-                publishedAt = json.optString("builtAt"),
+                publishedAt = json.optStringSafe("builtAt"),
                 mirrorUrl = if (proxyUrl != null) githubUrl else null
             )
         )
@@ -218,10 +224,10 @@ object CloudCenter {
         val list = ArrayList<Announcement>()
         for (i in 0 until array.length()) {
             val o = array.optJSONObject(i) ?: continue
-            val title = o.optString("title").trim()
-            val content = o.optString("content").trim()
+            val title = o.optStringSafe("title").trim()
+            val content = o.optStringSafe("content").trim()
             if (title.isEmpty() && content.isEmpty()) continue
-            val expires = o.optString("expiresAt").trim()
+            val expires = o.optStringSafe("expiresAt").trim()
             if (expires.length >= 10) {
                 val expired = try {
                     LocalDate.parse(expires.substring(0, 10)).isBefore(today)
@@ -230,19 +236,19 @@ object CloudCenter {
                 }
                 if (expired) continue
             }
-            val id = o.optString("id").trim().ifEmpty {
-                "${title.hashCode()}-${o.optString("publishedAt").take(10)}"
+            val id = o.optStringSafe("id").trim().ifEmpty {
+                "${title.hashCode()}-${o.optStringSafe("publishedAt").take(10)}"
             }
-            val link = CloudUrls.safeWebUrl(o.optString("link"))
+            val link = CloudUrls.safeWebUrl(o.optStringSafe("link"))
             list.add(
                 Announcement(
                     id = id,
                     title = title.ifEmpty { "公告" },
                     content = content,
-                    level = o.optString("level", "info").lowercase(),
+                    level = o.optStringSafe("level", "info").lowercase(),
                     link = link,
-                    linkLabel = o.optString("linkLabel").takeIf { it.isNotBlank() },
-                    publishedAt = o.optString("publishedAt"),
+                    linkLabel = o.optStringSafe("linkLabel").takeIf { it.isNotBlank() },
+                    publishedAt = o.optStringSafe("publishedAt"),
                     expiresAt = expires,
                     pinned = o.optBoolean("pinned", false)
                 )

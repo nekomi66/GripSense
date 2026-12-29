@@ -147,8 +147,8 @@ object PermissionHealthChecker {
         val shState = ShizukuManager.state
         val shDesc = when (shState) {
             ShizukuManager.ConnectionState.CONNECTED -> {
-                val probeStatus = ShizukuManager.refreshTouchMonitorStatus()
-                "已连接 UserService（UID 2000）· $probeStatus"
+                val probeStatus = ShizukuManager.lastTouchMonitorStatus
+                "已连接 UserService（UID ${ShizukuManager.currentShizukuUid()}）· $probeStatus"
             }
             ShizukuManager.ConnectionState.BINDING -> "Shizuku 运行中 · 正在绑定 UserService 进程..."
             ShizukuManager.ConnectionState.NEED_PERMISSION -> "Shizuku 已运行 · 待授予本应用 Shizuku 权限（可点下方授权按钮）"

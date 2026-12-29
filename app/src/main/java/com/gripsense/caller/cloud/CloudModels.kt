@@ -3,6 +3,11 @@ package com.gripsense.caller.cloud
 import java.net.URI
 import org.json.JSONObject
 
+internal fun JSONObject.optStringSafe(name: String, fallback: String = ""): String {
+    if (isNull(name)) return fallback
+    return optString(name, fallback)
+}
+
 data class ReleaseUpdate(
     val versionCode: Long,
     val versionName: String,
@@ -18,8 +23,8 @@ data class ReleaseUpdate(
 ) {
     fun isNewerThan(currentVersionCode: Long, currentVersionName: String): Boolean {
         if (versionCode > 0L) return versionCode > currentVersionCode
-        val remote = SemVer.parse(versionName) ?: return false
-        val current = SemVer.parse(currentVersionName) ?: return false
+        val remote = SemVer.parse(versionName) ?: SemVer.parse(tagName) ?: return false
+        val current = SemVer.parse(currentVersionName) ?: SemVer(0, 0, 0)
         return remote > current
     }
 
@@ -42,22 +47,22 @@ data class ReleaseUpdate(
             if (text.isNullOrBlank()) return null
             return try {
                 val o = JSONObject(text)
-                val apkUrl = o.optString("apkUrl")
+                val apkUrl = o.optStringSafe("apkUrl")
                 if (!CloudUrls.isTrustedDownload(apkUrl)) return null
-                val mirrorUrl = o.optString("mirrorUrl").takeIf {
+                val mirrorUrl = o.optStringSafe("mirrorUrl").takeIf {
                     it.isNotBlank() && CloudUrls.isTrustedDownload(it)
                 }
                 ReleaseUpdate(
                     versionCode = o.optLong("versionCode"),
-                    versionName = o.optString("versionName"),
-                    tagName = o.optString("tagName"),
+                    versionName = o.optStringSafe("versionName"),
+                    tagName = o.optStringSafe("tagName"),
                     apkUrl = apkUrl,
-                    apkName = o.optString("apkName"),
-                    sha256 = o.optString("sha256").takeIf { it.isNotBlank() },
+                    apkName = o.optStringSafe("apkName"),
+                    sha256 = o.optStringSafe("sha256").takeIf { it.isNotBlank() },
                     sizeBytes = o.optLong("sizeBytes"),
-                    notes = o.optString("notes"),
-                    htmlUrl = CloudUrls.safeWebUrl(o.optString("htmlUrl")) ?: "",
-                    publishedAt = o.optString("publishedAt"),
+                    notes = o.optStringSafe("notes"),
+                    htmlUrl = CloudUrls.safeWebUrl(o.optStringSafe("htmlUrl")) ?: "",
+                    publishedAt = o.optStringSafe("publishedAt"),
                     mirrorUrl = mirrorUrl
                 )
             } catch (_: Throwable) {
@@ -106,7 +111,8 @@ internal object CloudUrls {
 
     private val SAFE_SEGMENT = Regex("""^[A-Za-z0-9._+-]+$""")
 
-    fun isSafeSegment(value: String): Boolean = SAFE_SEGMENT.matches(value)
+    fun isSafeSegment(value: String): Boolean =
+        value != "." && value != ".." && SAFE_SEGMENT.matches(value)
 
     fun proxyLatestUrl(base: String): String = "$base/latest.json"
 
@@ -125,19 +131,46 @@ internal object CloudUrls {
     fun releasePageUrl(tag: String): String =
         if (isSafeSegment(tag)) "$RELEASE_PAGE_PREFIX$tag" else "https://github.com/$OWNER/$REPO/releases"
 
+    private fun hasValidApkSegments(rawTail: String): Boolean {
+        val segments = rawTail.split('/')
+        if (segments.size != 2) return false
+        val (tag, apkName) = segments
+        return isSafeSegment(tag) &&
+            isSafeSegment(apkName) &&
+            apkName.endsWith(".apk", ignoreCase = true)
+    }
+
     fun isGithubDownload(url: String): Boolean {
         if (!url.startsWith(DOWNLOAD_PREFIX)) return false
         return try {
             val uri = URI(url)
-            uri.scheme == "https" && uri.host == "github.com"
+            if (uri.scheme != "https" || uri.host != "github.com" || uri.port != -1) return false
+            if (uri.query != null || uri.fragment != null || uri.userInfo != null) return false
+            val rawPath = uri.rawPath ?: return false
+            val expectedPrefix = "/$OWNER/$REPO/releases/download/"
+            if (!rawPath.startsWith(expectedPrefix)) return false
+            hasValidApkSegments(rawPath.removePrefix(expectedPrefix))
         } catch (_: Throwable) {
             false
         }
     }
 
     fun proxyBaseOf(url: String): String? {
+        val uri = try {
+            URI(url)
+        } catch (_: Throwable) {
+            return null
+        }
+        if (uri.scheme != "https" || uri.port != -1) return null
+        if (uri.query != null || uri.fragment != null || uri.userInfo != null) return null
+        val rawPath = uri.rawPath ?: return null
+        if (!rawPath.startsWith("/download/")) return null
+        if (!hasValidApkSegments(rawPath.removePrefix("/download/"))) return null
         for (base in PROXY_BASES) {
-            if (url.startsWith("$base/download/")) return base
+            val baseUri = URI(base)
+            if (uri.host == baseUri.host && url.startsWith("$base/download/")) {
+                return base
+            }
         }
         return null
     }
@@ -147,9 +180,9 @@ internal object CloudUrls {
     }
 
     fun toGithubDownload(proxyUrl: String): String? {
-        for (base in PROXY_BASES) {
-            val prefix = "$base/download/"
-            if (proxyUrl.startsWith(prefix)) return DOWNLOAD_PREFIX + proxyUrl.removePrefix(prefix)
+        val base = proxyBaseOf(proxyUrl)
+        if (base != null) {
+            return DOWNLOAD_PREFIX + proxyUrl.removePrefix("$base/download/")
         }
         return if (isGithubDownload(proxyUrl)) proxyUrl else null
     }
@@ -159,7 +192,11 @@ internal object CloudUrls {
         if (value.isEmpty()) return null
         return try {
             val uri = URI(value)
-            if (uri.scheme == "https" || uri.scheme == "http") value else null
+            if ((uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrBlank()) {
+                value
+            } else {
+                null
+            }
         } catch (_: Throwable) {
             null
         }

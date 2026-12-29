@@ -17,27 +17,28 @@ class PrefsRepository(context: Context) {
      * 旧版本存在把左手滚转写进右手模板、把 X 轴误标为反相并持久化的问题；不清除会导致换新算法仍被旧毒数据带偏。
      * 用户手动设置的默认弹出侧、左右热区高度、材质等偏好全部保留。
      */
-    @Synchronized
     private fun migrateLegacyLearnedCachesIfNeeded() {
-        val ver = prefs.getInt(KEY_ALGO_MODEL_VERSION, 0)
-        if (ver < CURRENT_ALGO_MODEL_VERSION) {
-            prefs.edit()
-                .remove("proto_l_roll").remove("proto_l_pitch")
-                .remove("proto_r_roll").remove("proto_r_pitch")
-                .remove("proto_l_w").remove("proto_r_w")
-                .remove(KEY_PROTO_L_SAMPLES).remove(KEY_PROTO_R_SAMPLES)
-                .putBoolean(KEY_GRAV_MID_LEARNED, false)
-                .remove(KEY_GRAV_MID_RAD)
-                .remove(KEY_GRAV_MID_SIGN)
-                .remove(KEY_GRAVITY_BIAS)
-                .remove(KEY_TOUCH_TRANSFORM)
-                .putFloat(KEY_IMU_POLARITY, 1f)
-                // v9：旧模板可能已被在线误标/手动切换污染，极性与校准完成标志一并重置，
-                // 升级后请重新做一次左右手校准（默认侧、材质等偏好保留）
-                .putFloat(KEY_GRAVITY_POLARITY, 1f)
-                .putBoolean(KEY_CALIBRATION_DONE, false)
-                .putInt(KEY_ALGO_MODEL_VERSION, CURRENT_ALGO_MODEL_VERSION)
-                .apply()
+        synchronized(MIGRATION_LOCK) {
+            val ver = prefs.getInt(KEY_ALGO_MODEL_VERSION, 0)
+            if (ver < CURRENT_ALGO_MODEL_VERSION) {
+                prefs.edit()
+                    .remove("proto_l_roll").remove("proto_l_pitch")
+                    .remove("proto_r_roll").remove("proto_r_pitch")
+                    .remove("proto_l_w").remove("proto_r_w")
+                    .remove(KEY_PROTO_L_SAMPLES).remove(KEY_PROTO_R_SAMPLES)
+                    .putBoolean(KEY_GRAV_MID_LEARNED, false)
+                    .remove(KEY_GRAV_MID_RAD)
+                    .remove(KEY_GRAV_MID_SIGN)
+                    .remove(KEY_GRAVITY_BIAS)
+                    .remove(KEY_TOUCH_TRANSFORM)
+                    .putFloat(KEY_IMU_POLARITY, 1f)
+                    // v9：旧模板可能已被在线误标/手动切换污染，极性与校准完成标志一并重置，
+                    // 升级后请重新做一次左右手校准（默认侧、材质等偏好保留）
+                    .putFloat(KEY_GRAVITY_POLARITY, 1f)
+                    .putBoolean(KEY_CALIBRATION_DONE, false)
+                    .putInt(KEY_ALGO_MODEL_VERSION, CURRENT_ALGO_MODEL_VERSION)
+                    .apply()
+            }
         }
     }
 
@@ -231,12 +232,38 @@ class PrefsRepository(context: Context) {
             prefs.edit().putString(KEY_CACHED_UPDATE, value).apply()
         }
 
-    /** 已看过的公告 ID 集合。 */
+    /** 已看过的公告 ID 集合（按插入顺序持久化，超出 300 条时淘汰最早记录）。 */
     var seenAnnouncementIds: MutableSet<String>
-        get() = HashSet(prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, emptySet()) ?: emptySet())
+        get() {
+            val ordered = LinkedHashSet<String>()
+            val raw = prefs.getString(KEY_SEEN_ANNOUNCEMENTS_ORDERED, null)
+            if (raw != null) {
+                try {
+                    val arr = org.json.JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optString(i)
+                        if (id.isNotEmpty()) ordered.add(id)
+                    }
+                    return ordered
+                } catch (_: Throwable) {
+                }
+            }
+            val legacy = try {
+                prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, emptySet())
+            } catch (_: Throwable) {
+                emptySet()
+            }
+            if (legacy != null) ordered.addAll(legacy)
+            return ordered
+        }
         set(value) {
-            val keep = value.toList().takeLast(300).toSet()
-            prefs.edit().putStringSet(KEY_SEEN_ANNOUNCEMENTS, keep).apply()
+            val keep = value.toList().takeLast(300)
+            val arr = org.json.JSONArray()
+            for (id in keep) arr.put(id)
+            prefs.edit()
+                .putString(KEY_SEEN_ANNOUNCEMENTS_ORDERED, arr.toString())
+                .remove(KEY_SEEN_ANNOUNCEMENTS)
+                .apply()
         }
 
     /** 最近一次拉到的公告原文，网络不可用时用于离线回显。 */
@@ -312,6 +339,7 @@ class PrefsRepository(context: Context) {
     }
 
     companion object {
+        private val MIGRATION_LOCK = Any()
         private const val PREFS_NAME = "grip_sense_prefs"
         private const val KEY_DEFAULT_RIGHT = "default_right_hand"
         private const val KEY_LEFT_HOT_Y = "left_hot_y_ratio"
@@ -343,6 +371,7 @@ class PrefsRepository(context: Context) {
         private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
         private const val KEY_CACHED_UPDATE = "cached_update_json"
         private const val KEY_SEEN_ANNOUNCEMENTS = "seen_announcement_ids"
+        private const val KEY_SEEN_ANNOUNCEMENTS_ORDERED = "seen_announcement_ids_ordered"
         private const val KEY_CACHED_ANNOUNCEMENTS = "cached_announcements_json"
         private const val KEY_PENDING_DOWNLOAD_ID = "pending_update_download_id"
         private const val KEY_PENDING_DOWNLOAD_FILE = "pending_update_download_file"

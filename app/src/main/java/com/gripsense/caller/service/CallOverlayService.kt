@@ -7,13 +7,18 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.gripsense.caller.App
 import com.gripsense.caller.MainActivity
 import com.gripsense.caller.R
-import com.gripsense.caller.debug.CallSimulator
+import com.gripsense.caller.permission.PermissionHealthChecker
 import com.gripsense.caller.statemachine.CallRuntime
 import com.gripsense.caller.statemachine.HandSide
 import com.gripsense.caller.statemachine.SimScene
@@ -28,78 +33,90 @@ class CallOverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val watchdog = object : Runnable {
         override fun run() {
-            IncomingNotificationListenerService.kick(this@CallOverlayService)
+            if (PermissionHealthChecker.isNotificationListenerEnabled(this@CallOverlayService)) {
+                IncomingNotificationListenerService.kick(this@CallOverlayService)
+            }
             handler.postDelayed(this, 30_000L)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        startForegroundWithNotification()
+        if (!ensureForegroundNotification()) {
+            return
+        }
+        isServiceRunning = true
         CallRuntime.onOverlayServiceStarted(this)
         handler.post(watchdog)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        IncomingNotificationListenerService.kick(this)
+        if (PermissionHealthChecker.isNotificationListenerEnabled(this)) {
+            IncomingNotificationListenerService.kick(this)
+        }
         ensureRunning(this)
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_SHOW_SIMULATED_CALL -> {
-                val scenes = SimScene.values()
-                val scene = scenes.getOrElse(intent.getIntExtra(EXTRA_SCENE_ORDINAL, 0)) { SimScene.LONG_NAME }
-                val sideOrdinal = intent.getIntExtra(EXTRA_SIDE_ORDINAL, -1)
-                val side: HandSide? = if (sideOrdinal >= 0) {
-                    HandSide.values().getOrElse(sideOrdinal) { HandSide.RIGHT }
-                } else null
-                CallRuntime.showSimulatedScene(scene, side)
-            }
-
-            ACTION_SWITCH_SIDE -> CallRuntime.manualSwitchHand()
-            ACTION_DISMISS -> CallRuntime.manualDismissOverlay("已手动收起胶囊（后台来电监听仍工作）")
-            ACTION_EDGE_INSET_CHANGED -> CallRuntime.refreshOverlayVisuals()
-            else -> Unit
+        if (!ensureForegroundNotification()) {
+            return START_NOT_STICKY
         }
+        dispatch(intent)
         return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        isServiceRunning = false
         handler.removeCallbacksAndMessages(null)
         CallRuntime.onOverlayServiceDestroyed(this)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (t: Throwable) {
+            Log.w(App.TAG, "CallOverlayService stopForeground failed", t)
+        }
         super.onDestroy()
     }
 
-    private fun startForegroundWithNotification() {
-        val channelId = CHANNEL_ID
-        val nm = getSystemService(NotificationManager::class.java)
-        nm?.createNotificationChannel(
-            NotificationChannel(channelId, getString(R.string.service_channel_name), NotificationManager.IMPORTANCE_LOW).apply {
-                setShowBadge(false)
-                enableVibration(false)
+    private fun ensureForegroundNotification(): Boolean {
+        return try {
+            val channelId = CHANNEL_ID
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.createNotificationChannel(
+                NotificationChannel(channelId, getString(R.string.service_channel_name), NotificationManager.IMPORTANCE_LOW).apply {
+                    setShowBadge(false)
+                    enableVibration(false)
+                }
+            )
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
-        )
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            val pi = PendingIntent.getActivity(
+                this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = Notification.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_call_24)
+                .setContentTitle(getString(R.string.service_running_title))
+                .setContentText(getString(R.string.service_running_text))
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .build()
+            val foregroundServiceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, foregroundServiceType)
+            true
+        } catch (t: Throwable) {
+            Log.e(App.TAG, "CallOverlayService startForeground failed, stopping self", t)
+            stopSelf()
+            false
         }
-        val pi = PendingIntent.getActivity(
-            this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = Notification.Builder(this, channelId)
-            .setSmallIcon(R.drawable.ic_call_24)
-            .setContentTitle(getString(R.string.service_running_title))
-            .setContentText(getString(R.string.service_running_text))
-            .setContentIntent(pi)
-            .setOngoing(true)
-            .setShowWhen(false)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .build()
-        startForeground(NOTIFICATION_ID, notification)
     }
 
     companion object {
@@ -113,20 +130,32 @@ class CallOverlayService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "grip_overlay_service_channel"
 
-        fun ensureRunning(context: Context) {
-            try {
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun ensureRunning(context: Context): Boolean {
+            if (isServiceRunning) return true
+            return try {
+                val appCtx = context.applicationContext
                 ContextCompat.startForegroundService(
-                    context, Intent(context, CallOverlayService::class.java)
+                    appCtx, Intent(appCtx, CallOverlayService::class.java)
                 )
-            } catch (_: Throwable) {
+                true
+            } catch (t: Throwable) {
                 // 后台启动被系统拒绝时不崩溃；由系统绑定回调/开机/sticky 再恢复
+                Log.w(App.TAG, "CallOverlayService.ensureRunning failed: ${t.javaClass.simpleName}: ${t.message}")
+                false
             }
         }
 
         fun stop(context: Context) {
             try {
                 context.stopService(Intent(context, CallOverlayService::class.java))
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(App.TAG, "CallOverlayService.stop failed: ${t.javaClass.simpleName}: ${t.message}")
             }
         }
 
@@ -143,8 +172,9 @@ class CallOverlayService : Service() {
             }
             try {
                 context.startService(intent)
-            } catch (_: Throwable) {
-                dispatch(intent)
+            } catch (t: Throwable) {
+                Log.w(App.TAG, "CallOverlayService.sendAction startService failed, dispatching on main thread", t)
+                mainHandler.post { dispatch(intent) }
                 ensureRunning(context)
             }
         }
@@ -164,6 +194,7 @@ class CallOverlayService : Service() {
                     "已手动收起胶囊（后台来电监听仍工作）"
                 )
                 ACTION_EDGE_INSET_CHANGED -> CallRuntime.refreshOverlayVisuals()
+                else -> Unit
             }
         }
     }

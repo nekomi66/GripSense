@@ -54,7 +54,11 @@ class CalibrationWizardActivity : AppCompatActivity() {
     private var gX = 0f
     private var gY = 0f
     private var gZ = 9.8f
+    private var prevGx = 0f
+    private var prevGy = 0f
+    private var prevGz = 9.8f
     private var gravityInit = false
+    private var hasGyro = true
     private var gyroMagNow = 0f
     private var linMagNow = 0f
     private var lastAccMs = 0L
@@ -93,10 +97,13 @@ class CalibrationWizardActivity : AppCompatActivity() {
                     // 保证校准模板角度与来电判定角度同尺度（v9）
                     val dtSec = if (lastAccMs > 0L) ((now - lastAccMs).coerceIn(2L, 120L)) / 1000f else 0.02f
                     lastAccMs = now
+                    val gDeltaRate: Float
                     if (!gravityInit) {
                         gX = ax; gY = ay; gZ = az
+                        prevGx = ax; prevGy = ay; prevGz = az
                         gravityInit = true
                         linMagNow = 0f
+                        gDeltaRate = 0f
                     } else {
                         // 线加速度用更新前的重力估计计算，避免残差被系统性缩小
                         val lx = ax - gX
@@ -107,9 +114,18 @@ class CalibrationWizardActivity : AppCompatActivity() {
                         gX = keep * gX + (1f - keep) * ax
                         gY = keep * gY + (1f - keep) * ay
                         gZ = keep * gZ + (1f - keep) * az
+                        val dgx = gX - prevGx
+                        val dgy = gY - prevGy
+                        val dgz = gZ - prevGz
+                        gDeltaRate = sqrt(dgx * dgx + dgy * dgy + dgz * dgz) / dtSec.coerceAtLeast(0.002f)
+                        prevGx = gX; prevGy = gY; prevGz = gZ
                     }
-                    // 陀螺仪数据过期时禁止采样（当作晃动处理），不能拿旧值冒充平稳
-                    val gyroEffective = if (lastGyroMs > 0L && now - lastGyroMs <= 150L) gyroMagNow else 9f
+                    // 有陀螺仪时过期数据禁止采样；无陀螺仪设备回退到加速度计稳定性估计（linMag + 重力变化率）
+                    val gyroEffective = if (hasGyro) {
+                        if (lastGyroMs > 0L && now - lastGyroMs <= 150L) gyroMagNow else 9f
+                    } else {
+                        maxOf(linMagNow * 0.45f, gDeltaRate * 0.15f)
+                    }
 
                     if (stage == Stage.LEFT && leftCapture.state != GripPoseCapture.State.DONE) {
                         leftCapture.onFrame(now, gX, gY, gZ, gyroEffective, linMagNow)
@@ -117,7 +133,7 @@ class CalibrationWizardActivity : AppCompatActivity() {
                             val res = leftCapture.buildResult()
                             if (res != null) {
                                 leftResult = res
-                                scheduleAutoNext(Stage.RIGHT, 1100L)
+                                scheduleAutoNext(if (rightResult != null) Stage.VERIFY else Stage.RIGHT, 1100L)
                             } else {
                                 Toast.makeText(this@CalibrationWizardActivity, "左手样本太散（可能中途换手或握姿漂移），请用左手自然握稳重录", Toast.LENGTH_LONG).show()
                                 leftCapture.reset()
@@ -136,7 +152,7 @@ class CalibrationWizardActivity : AppCompatActivity() {
                             }
                         }
                     } else if (stage == Stage.VERIFY) {
-                        runVerifyFrame(now)
+                        runVerifyFrame(now, gyroEffective)
                     }
                 }
                 Sensor.TYPE_GYROSCOPE -> {
@@ -163,23 +179,39 @@ class CalibrationWizardActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnFinish).setOnClickListener { onFinishButton() }
         findViewById<View>(R.id.btnCancel).setOnClickListener { finish() }
 
-        enterStage(Stage.INTRO)
-        handler.post(uiTick)
+        val restoredStage = savedInstanceState?.getString(KEY_STAGE)?.let {
+            try { Stage.valueOf(it) } catch (_: IllegalArgumentException) { null }
+        }
+        val initialStage = when (restoredStage) {
+            Stage.LEFT, Stage.RIGHT -> restoredStage
+            else -> Stage.INTRO
+        }
+        enterStage(initialStage)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_STAGE, stage.name)
     }
 
     override fun onResume() {
         super.onResume()
         registerImuSensors()
+        handler.removeCallbacks(uiTick)
+        handler.post(uiTick)
     }
 
     override fun onPause() {
-        // 切后台/来电打断时停止采样，避免在用户没握着时继续推进校准（v9）
+        // 切后台/来电打断时停止采样、停止 UI 刷新与自动跳步，避免在用户没握着时继续推进校准（v9）
+        handler.removeCallbacks(uiTick)
+        cancelAutoAdvance()
         try {
             sensorManager?.unregisterListener(sensorListener)
         } catch (_: Throwable) {
         }
         registeredSensors = false
         gravityInit = false
+        lastAccMs = 0L
         lastGyroMs = 0L
         super.onPause()
     }
@@ -188,7 +220,9 @@ class CalibrationWizardActivity : AppCompatActivity() {
         if (registeredSensors) return
         val sm = sensorManager ?: return
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(sensorListener, it, 20_000, handler) }
-        sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(sensorListener, it, 20_000, handler) }
+        val gyroSensor = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        hasGyro = gyroSensor != null
+        gyroSensor?.let { sm.registerListener(sensorListener, it, 20_000, handler) }
         registeredSensors = true
     }
 
@@ -238,11 +272,11 @@ class CalibrationWizardActivity : AppCompatActivity() {
         verifyConfEma = 0f
     }
 
-    private fun runVerifyFrame(nowMs: Long) {
+    private fun runVerifyFrame(nowMs: Long, gyroEffective: Float) {
         val roll = atan2(gX.toDouble(), abs(gY).toDouble().coerceAtLeast(1.0)).toFloat()
         val pitch = atan2(gZ.toDouble(), abs(gY).toDouble().coerceAtLeast(1.0)).toFloat()
-        val gyroFresh = lastGyroMs > 0L && nowMs - lastGyroMs <= 150L
-        val (pDir, pConf) = verifyModel.estimate(roll, pitch, if (gyroFresh) gyroMagNow else 9f)
+        val gyroFresh = if (hasGyro) (lastGyroMs > 0L && nowMs - lastGyroMs <= 150L) else (lastAccMs > 0L && nowMs - lastAccMs <= 200L)
+        val (pDir, pConf) = verifyModel.estimate(roll, pitch, if (gyroFresh) gyroEffective else 9f)
         verifyConfEma = verifyConfEma * 0.85f + pConf * 0.15f
 
         // 验证阈值与运行时对齐（v9）：旧版 pConf>=0.16 就算识别，低于来电融合真正能切换的水平，
@@ -268,7 +302,7 @@ class CalibrationWizardActivity : AppCompatActivity() {
         // 按持续时间累计（不是帧数），且必须当前证据与结论一致、机身平稳
         val dtMs = if (verifyLastFrameMs > 0L) (nowMs - verifyLastFrameMs).coerceIn(0L, 100L) else 0L
         verifyLastFrameMs = nowMs
-        if (gyroFresh && gyroMagNow < 0.55f && rawSide != null && rawSide == verifyCommittedSide) {
+        if (gyroFresh && gyroEffective < 0.55f && rawSide != null && rawSide == verifyCommittedSide) {
             if (rawSide == HandSide.LEFT) {
                 verifyGoodMsL += dtMs
                 if (verifyGoodMsL >= 1200L) verifyPassL = true
@@ -367,6 +401,7 @@ class CalibrationWizardActivity : AppCompatActivity() {
                     "3. 当场分别用左手、右手拿着试试（手指不用点屏幕），准了再点保存。"
                 tvPadHint.text = "接下来手指不用点屏幕\n只管正常拿稳手机就行"
                 tvCounter.text = "准备好了就点开始"
+                tvCounter.setTextColor(getColor(R.color.brand_green))
                 progress.progress = 0
                 tvResult.visibility = View.GONE
                 btnLeft.text = "开始校准"
@@ -383,6 +418,7 @@ class CalibrationWizardActivity : AppCompatActivity() {
                 tvPadHint.text = c.statusText()
                 val pct = (c.progress * 100).toInt()
                 tvCounter.text = "左手采集进度 $pct%"
+                tvCounter.setTextColor(getColor(R.color.brand_green))
                 progress.progress = (c.progress * 1000).toInt()
                 tvResult.visibility = View.GONE
                 btnLeft.text = "重录左手"
@@ -409,6 +445,7 @@ class CalibrationWizardActivity : AppCompatActivity() {
                 tvPadHint.text = status
                 val pct = (c.progress * 100).toInt()
                 tvCounter.text = "右手采集进度 $pct%"
+                tvCounter.setTextColor(getColor(R.color.brand_green))
                 progress.progress = (c.progress * 1000).toInt()
                 tvResult.visibility = View.GONE
                 btnLeft.text = "重录右手"
@@ -482,5 +519,9 @@ class CalibrationWizardActivity : AppCompatActivity() {
         } catch (_: Throwable) {
         }
         super.onDestroy()
+    }
+
+    companion object {
+        private const val KEY_STAGE = "calibration_stage"
     }
 }

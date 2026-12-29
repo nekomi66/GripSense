@@ -22,8 +22,8 @@ data class SemVer(val major: Int, val minor: Int, val patch: Int) : Comparable<S
             if (raw.isEmpty()) return null
             val match = PATTERN.matchEntire(raw) ?: return null
             val major = match.groupValues[1].toIntOrNull() ?: return null
-            val minor = match.groupValues[2].toIntOrNull() ?: 0
-            val patch = match.groupValues[3].toIntOrNull() ?: 0
+            val minor = match.groupValues[2].let { if (it.isEmpty()) 0 else (it.toIntOrNull() ?: return null) }
+            val patch = match.groupValues[3].let { if (it.isEmpty()) 0 else (it.toIntOrNull() ?: return null) }
             return SemVer(major, minor, patch)
         }
     }

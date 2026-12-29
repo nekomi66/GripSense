@@ -35,10 +35,24 @@ class GripVisualizerView @JvmOverloads constructor(
     private val pillRect = RectF()
     private val trackRect = RectF()
 
+    private val boldTypeface: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    private val normalTypeface: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+
+    private var cachedGradient: LinearGradient? = null
+    private var cachedGradL: Float = Float.NaN
+    private var cachedGradR: Float = Float.NaN
+    private var cachedGradTop: Float = Float.NaN
+    private var cachedGradColor: Int = 0
+
     fun updateState(newState: LiveGripUiState) {
         state = newState
-        animS += (newState.scoreS.coerceIn(-1f, 1f) - animS) * 0.45f
-        animY += (newState.gripYRatio.coerceIn(0.25f, 0.85f) - animY) * 0.40f
+        if (!newState.active) {
+            animS = 0f
+            animY = newState.gripYRatio.coerceIn(0.25f, 0.85f)
+        } else {
+            animS += (newState.scoreS.coerceIn(-1f, 1f) - animS) * 0.45f
+            animY += (newState.gripYRatio.coerceIn(0.25f, 0.85f) - animY) * 0.40f
+        }
         invalidate()
     }
 
@@ -140,7 +154,7 @@ class GripVisualizerView @JvmOverloads constructor(
         // 右上角证据等级胶囊（如「触控·强」「握姿·稳」「未学习」）
         val badgeText = if (unlearnedFallback) "未学习" else state.tierLabel
         paint.style = Paint.Style.FILL
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        paint.typeface = boldTypeface
         paint.textSize = 11f * dp
         val badgeTw = paint.measureText(badgeText)
         val badgeW = badgeTw + 16f * dp
@@ -160,7 +174,7 @@ class GripVisualizerView @JvmOverloads constructor(
             else -> "右手握持"
         }
         paint.textAlign = Paint.Align.LEFT
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        paint.typeface = boldTypeface
         paint.textSize = 18.5f * dp
         paint.color = if (unlearnedFallback || standby) textSecondary else textPrimary
         val titleMaxWidth = (infoWidth - badgeW - 8f * dp).coerceAtLeast(28f * dp)
@@ -169,7 +183,7 @@ class GripVisualizerView @JvmOverloads constructor(
         // 第二行：握持位置高度与来源（直接回答“右手握到的地方”）
         val pct = (animY * 100f).roundToInt()
         paint.textAlign = Paint.Align.LEFT
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        paint.typeface = normalTypeface
         paint.textSize = 12.5f * dp
         paint.color = textSecondary
         val posLine = "握持位置：${state.gripZoneLabel} $pct% · ${state.gripSourceTag}"
@@ -196,12 +210,24 @@ class GripVisualizerView @JvmOverloads constructor(
         if (abs(sClamped) > 0.02f) {
             val l = minOf(midX, fillEnd)
             val r = maxOf(midX, fillEnd)
-            paint.shader = LinearGradient(
-                l, barTop, r, barTop,
-                Color.argb(120, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
-                accentColor,
-                Shader.TileMode.CLAMP
-            )
+            if (cachedGradient == null ||
+                cachedGradL != l ||
+                cachedGradR != r ||
+                cachedGradTop != barTop ||
+                cachedGradColor != accentColor
+            ) {
+                cachedGradient = LinearGradient(
+                    l, barTop, r, barTop,
+                    Color.argb(120, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+                    accentColor,
+                    Shader.TileMode.CLAMP
+                )
+                cachedGradL = l
+                cachedGradR = r
+                cachedGradTop = barTop
+                cachedGradColor = accentColor
+            }
+            paint.shader = cachedGradient
             rect.set(l, barTop, r, barTop + barH)
             canvas.drawRoundRect(rect, barH * 0.5f, barH * 0.5f, paint)
             paint.shader = null
@@ -225,9 +251,9 @@ class GripVisualizerView @JvmOverloads constructor(
         paint.textAlign = Paint.Align.CENTER
         val sStr = if (animS >= 0f) "+%.2f".format(animS) else "%.2f".format(animS)
         paint.color = accentColor
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        paint.typeface = boldTypeface
         canvas.drawText("S = $sStr", midX, barTop + barH + 14f * dp, paint)
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        paint.typeface = normalTypeface
         paint.color = textSecondary
         paint.textAlign = Paint.Align.RIGHT
         canvas.drawText("(+1.0) 右手", infoRight, barTop + barH + 14f * dp, paint)

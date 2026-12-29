@@ -10,14 +10,17 @@ import android.provider.Settings
 
 object RomSettings {
     fun openAll(activity: android.app.Activity) {
-        try {
-            activity.startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + activity.packageName)
+        if (!Settings.canDrawOverlays(activity)) {
+            try {
+                activity.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + activity.packageName)
+                    )
                 )
-            )
-        } catch (_: Throwable) {
+                return
+            } catch (_: Throwable) {
+            }
         }
         val pm = activity.getSystemService(PowerManager::class.java)
         if (pm != null && !pm.isIgnoringBatteryOptimizations(activity.packageName)) {
@@ -28,11 +31,13 @@ object RomSettings {
                     Uri.parse("package:" + activity.packageName)
                 )
                 activity.startActivity(i)
+                return
             } catch (_: Throwable) {
                 try {
                     activity.startActivity(
                         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                     )
+                    return
                 } catch (_: Throwable) {
                 }
             }
@@ -48,13 +53,14 @@ object RomSettings {
                     activity.startActivity(
                         Intent().setComponent(ComponentName.unflattenFromString(target)!!)
                     )
-                    break
+                    return
                 } catch (_: Throwable) {
                 }
             }
         }
         try {
             activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            return
         } catch (_: Throwable) {
         }
     }

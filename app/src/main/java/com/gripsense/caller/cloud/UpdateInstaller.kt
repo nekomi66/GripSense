@@ -19,7 +19,15 @@ object UpdateInstaller {
 
     data class DownloadTicket(val id: Long, val fileName: String)
 
-    data class DownloadSnapshot(val status: Int, val reason: Int, val downloadedBytes: Long, val totalBytes: Long)
+    data class DownloadSnapshot(
+        val status: Int,
+        val reason: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val localUri: String? = null
+    )
+
+    private val SHA256_HEX = Regex("""^[0-9a-fA-F]{64}$""")
 
     fun fileNameFor(update: ReleaseUpdate): String {
         val safe = update.versionName
@@ -48,6 +56,7 @@ object UpdateInstaller {
             .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return null
         try {
+            pruneOldApks(context, keepFileName = null)
             val target = File(dir, safeName)
             if (target.exists()) target.delete()
             val request = DownloadManager.Request(Uri.parse(url)).apply {
@@ -66,6 +75,22 @@ object UpdateInstaller {
         }
     }
 
+    fun pruneOldApks(context: Context, keepFileName: String? = null) {
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return
+        try {
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile &&
+                    file.name.startsWith("GripSense-") &&
+                    file.name.endsWith(".apk", ignoreCase = true) &&
+                    file.name != keepFileName
+                ) {
+                    file.delete()
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     fun cancel(context: Context, downloadId: Long) {
         if (downloadId <= 0L) return
         try {
@@ -81,13 +106,16 @@ object UpdateInstaller {
             val cursor = dm.query(DownloadManager.Query().setFilterById(downloadId)) ?: return null
             cursor.use {
                 if (!it.moveToFirst()) return null
+                val localUriIdx = it.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+                val localUri = if (localUriIdx >= 0) it.getString(localUriIdx) else null
                 DownloadSnapshot(
                     status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
                     reason = if (it.getColumnIndex(DownloadManager.COLUMN_REASON) >= 0) {
                         it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                     } else 0,
                     downloadedBytes = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-                    totalBytes = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    totalBytes = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
+                    localUri = localUri
                 )
             }
         } catch (_: Throwable) {
@@ -100,8 +128,36 @@ object UpdateInstaller {
         return File(dir, fileName).takeIf { it.isFile }
     }
 
+    fun downloadedFile(context: Context, snapshot: DownloadSnapshot?, fallbackFileName: String?): File? {
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return null
+        val dirCanonical = try {
+            dir.canonicalPath
+        } catch (_: Throwable) {
+            return null
+        }
+        val uriStr = snapshot?.localUri
+        if (!uriStr.isNullOrBlank()) {
+            try {
+                val uri = Uri.parse(uriStr)
+                if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                    val candidate = File(uri.path!!)
+                    val candCanonical = candidate.canonicalPath
+                    if (candCanonical.startsWith("$dirCanonical${File.separator}") && candidate.isFile) {
+                        return candidate
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        if (!fallbackFileName.isNullOrBlank()) {
+            return downloadedFile(context, fallbackFileName)
+        }
+        return null
+    }
+
     fun verifySha256(file: File, expected: String?): Boolean {
-        if (expected.isNullOrBlank()) return true
+        val normalized = expected?.trim().orEmpty()
+        if (normalized.length != 64 || !SHA256_HEX.matches(normalized)) return false
         return try {
             val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input ->
@@ -113,7 +169,7 @@ object UpdateInstaller {
                 }
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-            actual.equals(expected.trim(), ignoreCase = true)
+            actual.equals(normalized, ignoreCase = true)
         } catch (_: Throwable) {
             false
         }

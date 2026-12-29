@@ -11,11 +11,11 @@ class ActiveCallStack {
     private val lock = Any()
     private val items = LinkedHashMap<String, CapsuleSession>()
 
-    fun upsert(session: CapsuleSession) {
+    fun upsert(session: CapsuleSession, preserveCollapsed: Boolean = true) {
         synchronized(lock) {
             val key = keyOf(session)
             val existing = items[key]
-            val merged = if (existing != null && existing.collapsedBySwipe) {
+            val merged = if (preserveCollapsed && existing != null && existing.collapsedBySwipe) {
                 session.copy(collapsedBySwipe = true)
             } else {
                 session

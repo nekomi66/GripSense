@@ -22,10 +22,14 @@ class ProximitySensorMonitor(
         fun onNearToFar(screenInteractive: Boolean)
     }
 
+    private val appContext: Context = context.applicationContext
+
     private val sensorManager: SensorManager? =
-        context.applicationContext.getSystemService(SensorManager::class.java)
+        appContext.getSystemService(SensorManager::class.java)
 
     private val proximitySensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+
+    @Volatile
     private var maxRange: Float = 5f
 
     @Volatile
@@ -35,6 +39,7 @@ class ProximitySensorMonitor(
     var isNear: Boolean = false
         private set
 
+    @Volatile
     private var hasInitialValue: Boolean = false
 
     val hasSensor: Boolean get() = proximitySensor != null
@@ -50,7 +55,7 @@ class ProximitySensorMonitor(
                 return
             }
             if (near != wasNear) {
-                val pm = context.getSystemService(android.os.PowerManager::class.java)
+                val pm = appContext.getSystemService(android.os.PowerManager::class.java)
                 val interactive = pm?.isInteractive != false
                 callback.onNearChanged(near, interactive)
                 if (wasNear && !near) {
@@ -86,6 +91,7 @@ class ProximitySensorMonitor(
         }
         registered = false
         hasInitialValue = false
+        isNear = false
     }
 
     fun isRegistered(): Boolean = registered

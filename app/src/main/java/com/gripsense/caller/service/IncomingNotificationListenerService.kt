@@ -18,16 +18,13 @@ class IncomingNotificationListenerService : NotificationListenerService() {
         com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = this
         CallRuntime.onNotificationListenerConnected(this)
         CallOverlayService.ensureRunning(this)
-        try {
-            // 补投断线期间仍在响铃的通知，解决重连后也不弹
-            activeNotifications?.forEach { CallRuntime.onNotificationPosted(it) }
-        } catch (_: Throwable) {
-        }
     }
 
     override fun onListenerDisconnected() {
-        com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = null
-        CallRuntime.onNotificationListenerDisconnected()
+        if (com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance === this) {
+            com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = null
+            CallRuntime.onNotificationListenerDisconnected()
+        }
         super.onListenerDisconnected()
         // 发布前加固（Kimi 审查 P0）：监听被系统断开后主动请求重绑，
         // 否则划掉最近任务/系统回收后监听静默失效、来电胶囊永不出现。
@@ -40,7 +37,6 @@ class IncomingNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn != null) {
-            CallOverlayService.ensureRunning(this)
             CallRuntime.onNotificationPosted(sbn)
         }
     }
@@ -53,8 +49,10 @@ class IncomingNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = null
-        CallRuntime.onNotificationListenerDestroyed(this)
+        if (com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance === this) {
+            com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = null
+            CallRuntime.onNotificationListenerDestroyed(this)
+        }
         kick(this)
         super.onDestroy()
     }

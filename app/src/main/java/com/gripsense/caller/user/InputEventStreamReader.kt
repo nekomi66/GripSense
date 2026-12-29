@@ -33,7 +33,8 @@ class InputEventStreamReader(
         val minY: Int,
         val maxY: Int,
         val hasMtPosition: Boolean,
-        val hasMtSlot: Boolean
+        val hasMtSlot: Boolean,
+        val isFallbackRange: Boolean = false
     )
 
     private class SlotState {
@@ -144,8 +145,11 @@ class InputEventStreamReader(
         var protoAY: Int? = null
         var protoAMajor: Int = 0
         var protoATrackId: Int = 1
+        var protoAExplicitTrackId: Int? = null
+        var protoAHadContacts: Boolean = false
         var btnTouchPressed: Boolean = false
         var sawBtnTouch: Boolean = false
+        var droppingUntilSync: Boolean = false
 
         var structSize: Int = if (is64BitArch()) 24 else 16
         var layoutChecked: Boolean = false
@@ -156,9 +160,9 @@ class InputEventStreamReader(
         val combined = ByteArray(readBuf.size + 64)
 
         val minX = device.minX
-        val maxX = device.maxX
+        var maxX = device.maxX
         val minY = device.minY
-        val maxY = device.maxY
+        var maxY = device.maxY
 
         try {
             while (running && stream === inputStream) {
@@ -173,7 +177,7 @@ class InputEventStreamReader(
                 System.arraycopy(readBuf, 0, combined, carryLen, n)
                 val total = carryLen + n
 
-                if (!layoutChecked) {
+                if (!layoutChecked && total >= 24 * 4) {
                     structSize = decideStructSize(combined, total, structSize)
                     layoutChecked = true
                 }
@@ -196,6 +200,34 @@ class InputEventStreamReader(
                     }
                     offset += structSize
 
+                    if (type == 0 && code == 3) { // SYN_DROPPED：清空所有槽位并丢弃到下一 SYN_REPORT
+                        droppingUntilSync = true
+                        for (s in slots.indices) {
+                            slots[s].active = false
+                            slots[s].trackingId = -1
+                            slots[s].major = 0
+                            slots[s].orientation = 0
+                        }
+                        protocolAPoints.clear()
+                        protoAX = null
+                        protoAY = null
+                        protoAMajor = 0
+                        protoAExplicitTrackId = null
+                        java.util.Arrays.fill(slotUpdatedInFrame, false)
+                        java.util.Arrays.fill(slotNewTrackingInFrame, false)
+                        java.util.Arrays.fill(slotDeactivatedInFrame, false)
+                        btnTouchReleasedThisFrame = false
+                        continue
+                    }
+
+                    if (droppingUntilSync) {
+                        if (type == 0 && code == 0) {
+                            droppingUntilSync = false
+                            extractor.onTouchFrame(emptyList(), SystemClock.elapsedRealtime())
+                        }
+                        continue
+                    }
+
                     when (type) {
                         0 -> { // EV_SYN
                             when (code) {
@@ -204,10 +236,11 @@ class InputEventStreamReader(
                                         val rx = protoAX
                                         val ry = protoAY
                                         if (rx != null && ry != null && (btnTouchPressed || !sawBtnTouch)) {
+                                            val slotIdx = protocolAPoints.size.coerceAtMost(15)
                                             protocolAPoints.add(
                                                 RawTouchPoint(
-                                                    slot = protocolAPoints.size.coerceAtMost(15),
-                                                    trackingId = protoATrackId,
+                                                    slot = slotIdx,
+                                                    trackingId = protoAExplicitTrackId ?: (protoATrackId + slotIdx),
                                                     xNorm = normalize(rx, minX, maxX),
                                                     yNorm = normalize(ry, minY, maxY),
                                                     major = protoAMajor,
@@ -219,7 +252,7 @@ class InputEventStreamReader(
                                     protoAX = null
                                     protoAY = null
                                     protoAMajor = 0
-                                    protoATrackId++
+                                    protoAExplicitTrackId = null
                                 }
 
                                 0 -> { // SYN_REPORT：提交一帧完整触点
@@ -283,7 +316,7 @@ class InputEventStreamReader(
                                                 batch.add(
                                                     RawTouchPoint(
                                                         slot = 0,
-                                                        trackingId = if (device.hasMtPosition) protoATrackId else 1,
+                                                        trackingId = protoAExplicitTrackId ?: protoATrackId,
                                                         xNorm = normalize(rx, minX, maxX),
                                                         yNorm = normalize(ry, minY, maxY),
                                                         major = protoAMajor,
@@ -294,7 +327,20 @@ class InputEventStreamReader(
                                         }
                                     }
 
+                                    if (!device.hasMtSlot) {
+                                        if (batch.isNotEmpty()) {
+                                            protoAHadContacts = true
+                                        } else if (protoAHadContacts) {
+                                            protoATrackId += 16
+                                            protoAHadContacts = false
+                                        }
+                                    }
+
                                     protocolAPoints.clear()
+                                    protoAX = null
+                                    protoAY = null
+                                    protoAMajor = 0
+                                    protoAExplicitTrackId = null
                                     java.util.Arrays.fill(slotUpdatedInFrame, false)
                                     java.util.Arrays.fill(slotNewTrackingInFrame, false)
                                     java.util.Arrays.fill(slotDeactivatedInFrame, false)
@@ -322,6 +368,7 @@ class InputEventStreamReader(
                                         st.active = false
                                         st.trackingId = -1
                                         slotDeactivatedInFrame[targetSlot] = true
+                                        protoAExplicitTrackId = null
                                     } else {
                                         if (st.trackingId != value) {
                                             st.major = 0
@@ -330,8 +377,8 @@ class InputEventStreamReader(
                                         st.active = true
                                         st.trackingId = value
                                         slotNewTrackingInFrame[targetSlot] = true
+                                        protoAExplicitTrackId = value
                                     }
-                                    protoATrackId = value
                                 }
 
                                 device.hasMtPosition && isMtCoordCode(code) -> {
@@ -339,39 +386,63 @@ class InputEventStreamReader(
                                     val st = slots[targetSlot]
                                     slotUpdatedInFrame[targetSlot] = true
                                     when (code) {
-                                        // 忽略超出标称量程的离群毛刺值（>3% 越界视为驱动释放/防误触哨兵，不写入 slot 坐标）
-                                        0x35 -> if (value >= minX - (maxX - minX) * 0.03 && value <= maxX + (maxX - minX) * 0.03) {
-                                            st.rawX = value.coerceIn(minX, maxX); protoAX = value.coerceIn(minX, maxX)
+                                        0x35 -> if (device.isFallbackRange) {
+                                            if (value in minX..65535) {
+                                                if (value > maxX) maxX = value
+                                                st.rawX = value
+                                                protoAX = value
+                                            }
+                                        } else if (value >= minX - (maxX - minX) * 0.03 && value <= maxX + (maxX - minX) * 0.03) {
+                                            val clamped = value.coerceIn(minX, maxX)
+                                            st.rawX = clamped
+                                            protoAX = clamped
                                         }
-                                        0x36 -> if (value >= minY - (maxY - minY) * 0.03 && value <= maxY + (maxY - minY) * 0.03) {
-                                            st.rawY = value.coerceIn(minY, maxY); protoAY = value.coerceIn(minY, maxY)
+
+                                        0x36 -> if (device.isFallbackRange) {
+                                            if (value in minY..65535) {
+                                                if (value > maxY) maxY = value
+                                                st.rawY = value
+                                                protoAY = value
+                                            }
+                                        } else if (value >= minY - (maxY - minY) * 0.03 && value <= maxY + (maxY - minY) * 0.03) {
+                                            val clamped = value.coerceIn(minY, maxY)
+                                            st.rawY = clamped
+                                            protoAY = clamped
                                         }
+
                                         0x30 -> { st.major = value; protoAMajor = value }
                                         0x34 -> st.orientation = value
                                     }
                                 }
 
                                 code == 0x00 || code == 0x35 -> { // ABS_X 兜底
+                                    if (device.isFallbackRange && value in minX..65535 && value > maxX) {
+                                        maxX = value
+                                    }
                                     protoAX = value
                                     if (!device.hasMtPosition) legacySlotUpdate(slots, value, null)
                                 }
 
                                 code == 0x01 || code == 0x36 -> { // ABS_Y 兜底
+                                    if (device.isFallbackRange && value in minY..65535 && value > maxY) {
+                                        maxY = value
+                                    }
                                     protoAY = value
                                     if (!device.hasMtPosition) legacySlotUpdate(slots, null, value)
                                 }
                             }
-
-                            // 不再根据个别越界事件动态扩张 minX/maxX：
-                            // 旧逻辑只要收到一次负值毛刺（如 -32768）就永久拉低 minX，导致全屏触点 xNorm 全部偏向 1.0（右边缘）！
-                            // 硬件标称量程由 getevent -pl 给出，是最权威的量程。
                         }
 
                         1 -> { // EV_KEY
                             if (code == 0x14a) { // BTN_TOUCH
                                 sawBtnTouch = true
+                                val wasPressed = btnTouchPressed
                                 if (value == 0) btnTouchReleasedThisFrame = true
                                 btnTouchPressed = value != 0
+                                if (!wasPressed && btnTouchPressed && !device.hasMtSlot) {
+                                    protoATrackId += 16
+                                    protoAHadContacts = false
+                                }
                                 if (value == 0) {
                                     protocolAPoints.clear()
                                     if (!device.hasMtPosition) {
@@ -393,7 +464,12 @@ class InputEventStreamReader(
         } catch (_: Throwable) {
             // 主动 close 触发退出属于正常停止路径
         } finally {
+            try {
+                stream.close()
+            } catch (_: IOException) {
+            }
             if (stream === inputStream) {
+                inputStream = null
                 running = false
                 if (!statusMessage.contains("降级")) {
                     statusMessage = "触控流已停止（$touchNodePath）"
@@ -457,14 +533,20 @@ class InputEventStreamReader(
                         break
                     }
                 }
-                if (block.contains("BTN_TOOL_PEN") && !block.contains("sec_touchscreen")) continue
+                val lowerName = name.lowercase()
+                val isDedicatedStylus = (lowerName.contains("stylus") || lowerName.contains("pen")) &&
+                    !lowerName.contains("touch") && !lowerName.contains("finger") &&
+                    !lowerName.contains("sec_touchscreen")
+                if (isDedicatedStylus) continue
                 val xRange = parseAbsRange(block, "ABS_MT_POSITION_X", 0x35)
                     ?: parseAbsRange(block, "ABS_X", 0x00)
                 val yRange = parseAbsRange(block, "ABS_MT_POSITION_Y", 0x36)
                     ?: parseAbsRange(block, "ABS_Y", 0x01)
                 if (xRange == null || yRange == null) continue
-                val hasMtPos = block.contains("ABS_MT_POSITION_X")
-                val hasSlot = block.contains("ABS_MT_SLOT")
+                val hasMtPos = block.contains("ABS_MT_POSITION_X") ||
+                    Regex("""(?m)^\s*0035\s*:""", RegexOption.IGNORE_CASE).containsMatchIn(block)
+                val hasSlot = block.contains("ABS_MT_SLOT") ||
+                    Regex("""(?m)^\s*002f\s*:""", RegexOption.IGNORE_CASE).containsMatchIn(block)
                 candidates.add(
                     DeviceSpec(
                         path = path,
@@ -497,7 +579,19 @@ class InputEventStreamReader(
                     sysName.contains("synaptics") || sysName.contains("input_mt") ||
                     sysName.contains("sec_") || sysName.contains("hisi_ts")
                 if (looksTouch) {
-                    sorted.add(DeviceSpec(n.absolutePath, sysName.ifEmpty { "touch_${n.name}" }, 0, 1080, 0, 2400, true, true))
+                    sorted.add(
+                        DeviceSpec(
+                            path = n.absolutePath,
+                            name = sysName.ifEmpty { "touch_${n.name}" },
+                            minX = 0,
+                            maxX = 1080,
+                            minY = 0,
+                            maxY = 2400,
+                            hasMtPosition = true,
+                            hasMtSlot = true,
+                            isFallbackRange = true
+                        )
+                    )
                 }
             }
         }
@@ -520,13 +614,21 @@ class InputEventStreamReader(
 
     private fun parseAbsRange(block: String, name: String, code: Int): Pair<Int, Int>? {
         val codeHex = String.format("%04x", code)
-        val regex = Regex("""${Regex.escape(name)}\s*\(${codeHex}\)\s*:\s*value\s+-?\d+,\s*min\s+(-?\d+),\s*max\s+(-?\d+)""")
-        val m = regex.find(block)
-        if (m != null) {
-            return Pair(m.groupValues[1].toInt(), m.groupValues[2].toInt())
+        val patterns = listOf(
+            Regex("""${Regex.escape(name)}\s*\(${codeHex}\)\s*:\s*value\s+-?\d+,\s*min\s+(-?\d+),\s*max\s+(-?\d+)""", RegexOption.IGNORE_CASE),
+            Regex("""${Regex.escape(name)}[^\n]*?min\s+(-?\d+),\s*max\s+(-?\d+)""", RegexOption.IGNORE_CASE),
+            Regex("""(?m)^\s*${codeHex}\s*:\s*value\s+-?\d+,\s*min\s+(-?\d+),\s*max\s+(-?\d+)""", RegexOption.IGNORE_CASE),
+            Regex("""(?m)^\s*${codeHex}\s*:[^\n]*?min\s+(-?\d+),\s*max\s+(-?\d+)""", RegexOption.IGNORE_CASE)
+        )
+        for (regex in patterns) {
+            val m = regex.find(block) ?: continue
+            val minV = m.groupValues[1].toIntOrNull()
+            val maxV = m.groupValues[2].toIntOrNull()
+            if (minV != null && maxV != null && maxV > minV) {
+                return Pair(minV, maxV)
+            }
         }
-        val simple = Regex("""${Regex.escape(name)}.*?min\s+(-?\d+),\s*max\s+(-?\d+)""").find(block)
-        return if (simple != null) Pair(simple.groupValues[1].toInt(), simple.groupValues[2].toInt()) else null
+        return null
     }
 
     private fun normalize(raw: Int, min: Int, max: Int): Float {

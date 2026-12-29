@@ -40,17 +40,22 @@ class ImuOnDemandSampler(
     @Volatile
     private var running: Boolean = false
 
+    @Volatile
+    private var lastEventMs: Long = 0L
+
     private var thread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val mainHandler = Handler(android.os.Looper.getMainLooper())
 
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
+            if (!running) return
             // 必须用系统时钟（v17 真机修复）：部分机型（华为 P40 实测）传感器硬件时间戳
             // 基准与 elapsedRealtime 不一致，用 event.timestamp 算出的 sensorAge 巨大，
             // 融合层误判传感器停滞、握姿证据永远弃权（校准了也一直“待识别”）。
             // 校准向导一直用 elapsedRealtime 所以校准能成功；运行时统一同一时钟。
             val sensorMs = SystemClock.elapsedRealtime()
+            lastEventMs = sensorMs
             when (event.sensor.type) {
                 Sensor.TYPE_ACCELEROMETER -> {
                     model.onAccelerometer(event.values[0], event.values[1], event.values[2], sensorMs, event.timestamp)
@@ -71,6 +76,7 @@ class ImuOnDemandSampler(
     }
 
     private fun drainModelEvents() {
+        if (!running) return
         val events = model.drainEvents()
         if (events.isEmpty()) return
         for (ev in events) {
@@ -95,14 +101,15 @@ class ImuOnDemandSampler(
         workerHandler = handler
 
         model.reset()
+        lastEventMs = 0L
         var any = false
         if (accel != null) {
-            sm.registerListener(listener, accel, 12_000, handler)
-            any = true
+            val ok = sm.registerListener(listener, accel, 12_000, handler)
+            any = any || ok
         }
         if (gyro != null) {
-            sm.registerListener(listener, gyro, 12_000, handler)
-            any = true
+            val ok = sm.registerListener(listener, gyro, 12_000, handler)
+            any = any || ok
         }
         if (light != null && any) {
             sm.registerListener(listener, light, 200_000, handler)
@@ -122,6 +129,8 @@ class ImuOnDemandSampler(
     @Synchronized
     fun stop() {
         running = false
+        lastEventMs = 0L
+        mainHandler.removeCallbacksAndMessages(null)
         try {
             sensorManager?.unregisterListener(listener)
         } catch (_: Throwable) {
@@ -133,6 +142,17 @@ class ImuOnDemandSampler(
         thread = null
         workerHandler = null
         model.reset()
+    }
+
+    @Synchronized
+    fun reRegisterIfNoEvents(maxAgeMs: Long = 600L): Boolean {
+        if (!running) return false
+        val now = SystemClock.elapsedRealtime()
+        val age = if (lastEventMs == 0L) Long.MAX_VALUE else (now - lastEventMs)
+        if (age < maxAgeMs) return false
+        stop()
+        start()
+        return running
     }
 
     fun isRunning(): Boolean = running

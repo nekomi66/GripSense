@@ -34,6 +34,7 @@ class HandoffEventDetector {
 
     private var lastFrameMs: Long = 0L
     private var lastAllowedMs: Long = 0L
+    private var disallowedSinceMs: Long = 0L
     private var motionStartMs: Long = 0L
     private var lastMotionMs: Long = 0L
     private var peakMotion: Float = 0f
@@ -50,6 +51,7 @@ class HandoffEventDetector {
         cooldownUntilMs = 0L
         lastFrameMs = 0L
         lastAllowedMs = 0L
+        disallowedSinceMs = 0L
     }
 
     fun onFrame(
@@ -59,6 +61,7 @@ class HandoffEventDetector {
         linMag: Float,
         allowHandoff: Boolean
     ): HandoffSignal? {
+        if (!rollFast.isFinite() || !gyroMag.isFinite() || !linMag.isFinite()) return null
         if (!initialized) {
             smoothRoll = rollFast
             steadyRollEma = rollFast
@@ -80,10 +83,16 @@ class HandoffEventDetector {
         val peakMin = min(th.motionPeakMin, 1.10f)
 
         if (!allowHandoff) {
+            if (disallowedSinceMs == 0L) disallowedSinceMs = nowMs
+            if (state == State.IN_MOTION && nowMs - disallowedSinceMs < 400L) {
+                // 运动过程中容忍 <400ms 短暂门控抖动，避免单帧中断换手检测
+                return null
+            }
             // 门控禁用期间冻结基线（v9）：旧版让基线追随新姿势，门控恢复时 roll 差已被吃掉，换手永远检不出
             state = State.STEADY
             return null
         }
+        disallowedSinceMs = 0L
         if (lastAllowedMs > 0L && nowMs - lastAllowedMs > 2500L) {
             // 长时间禁用后基线已过期，重新以当前姿势为基线，避免误报
             steadyRollEma = smoothRoll
@@ -111,6 +120,12 @@ class HandoffEventDetector {
 
                 val dur = nowMs - motionStartMs
                 val settledMs = nowMs - lastMotionMs
+                if (dur >= 3000L) {
+                    // 持续剧烈晃动超时：直接放弃并重置基线，不误发换手信号
+                    state = State.STEADY
+                    steadyRollEma = smoothRoll
+                    return null
+                }
                 val endedBySettle = dur >= 120L && settledMs >= 140L
                 val endedByTimeout = dur >= 2200L && settledMs >= 80L
                 if (endedBySettle || endedByTimeout) {
@@ -132,7 +147,10 @@ class HandoffEventDetector {
             }
 
             State.COOLDOWN -> {
-                if (motionLevel < (stillMax + 0.2f)) steadyRollEma += (smoothRoll - steadyRollEma) * 0.12f
+                if (motionLevel < (stillMax + 0.2f)) {
+                    val coolAlpha = (1.0 - exp(-dtMs.toDouble() / 160.0)).toFloat()
+                    steadyRollEma += (smoothRoll - steadyRollEma) * coolAlpha
+                }
                 if (nowMs >= cooldownUntilMs) {
                     state = State.STEADY
                     steadyRollEma = smoothRoll
