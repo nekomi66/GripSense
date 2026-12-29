@@ -7,6 +7,8 @@
 
 GripSense 是一款本地优先的 Android 左右手握姿识别应用：通过触摸轨迹、IMU 姿态与个人校准模板，判断你正用哪只手握持手机，把来电胶囊放到顺手的一侧；中途换手，胶囊跟随切换。
 
+**直接下载最新版 APK（Cloudflare 加速）：** https://gripsense.7319520.xyz/dl
+
 > [!IMPORTANT]
 > **隐私承诺**
 >
@@ -116,6 +118,7 @@ App 默认每 6 小时最多自动检查一次更新；公告每次启动会拉�
 
 | 路径 | 用途 | 缓存 |
 | --- | --- | --- |
+| `/dl` | 每次解析当前 Latest Release 的 APK，直接流式下载（Cloudflare 边缘缓存加速） | APK 缓存 1 小时 |
 | `/latest.json` | 代理 `github.com/.../releases/latest/download/update.json` | 60 秒 |
 | `/announcements.json` | 代理 `raw.githubusercontent.com/.../main/announcements.json` | 300 秒 |
 | `/download/<tag>/<asset>` | 代理 Release 资产；APK 缓存 1 小时，`update.json` 缓存 60 秒 | 按资产类型 |
