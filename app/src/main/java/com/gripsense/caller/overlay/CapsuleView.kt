@@ -769,7 +769,7 @@ class CapsuleView(
             btnMute.setImageResource(R.drawable.ic_mic_off_24)
             btnMute.contentDescription = if (micMutedState) "取消静音" else "麦克风静音"
             btnMute.setBackgroundResource(
-                if (micMutedState) R.drawable.bg_btn_decline else R.drawable.bg_btn_speaker_off
+                if (micMutedState) R.drawable.bg_btn_mute_on else R.drawable.bg_btn_speaker_off
             )
         } else {
             btnPrimary.setImageResource(if (lastIsVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)

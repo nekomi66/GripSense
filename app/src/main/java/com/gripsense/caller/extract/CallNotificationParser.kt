@@ -193,9 +193,13 @@ class CallNotificationParser(private val context: Context) {
     fun resolveSpeakerIntent(n: Notification): Pair<PendingIntent?, Boolean?> {
         val action = resolveSpeakerAction(n) ?: return Pair(null, null)
         val t = action.title?.toString()?.trim()?.lowercase().orEmpty()
+        // 仅在按钮文字明确表达当前开关态时才推断布尔值；华为/小米/OPPO 等静态「免提」「扬声器」按钮一律返回 null，
+        // 避免通知每秒刷新通话计时时把用户刚点亮的免提绿灯冲回 false。
         val isOn: Boolean? = when {
-            t.contains("关闭") || t.contains("听筒") || t.contains("off") -> true
-            t.contains("开启") || t.contains("免提") || t.contains("on") -> false
+            t.contains("关闭免提") || t.contains("关闭扬声器") || t.contains("切回听筒") ||
+                t.contains("已开免提") || t.contains("speaker off") || t.contains("turn off speaker") -> true
+            t.contains("开启免提") || t.contains("打开免提") || t.contains("开启扬声器") ||
+                t.contains("speaker on") || t.contains("turn on speaker") -> false
             else -> null
         }
         return Pair(action.actionIntent, isOn)
@@ -205,8 +209,9 @@ class CallNotificationParser(private val context: Context) {
         val action = findMuteAction(n) ?: return Pair(null, null)
         val t = action.title?.toString()?.trim()?.lowercase().orEmpty()
         val isOn: Boolean? = when {
-            t.contains("取消静音") || t.contains("unmute") -> true
-            t.contains("静音") || t.contains("mute") -> false
+            t.contains("取消静音") || t.contains("解除静音") || t.contains("已静音") ||
+                t.contains("unmute") -> true
+            t.contains("开启静音") || t.contains("打开静音") -> false
             else -> null
         }
         return Pair(action.actionIntent, isOn)
