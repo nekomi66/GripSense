@@ -139,7 +139,6 @@ object RomPrivatePermissionRouter {
                 val candidates = ArrayList<Intent>()
                 if (detail != null) candidates.add(detail)
                 candidates.add(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                candidates.add(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
                 tryIntentsInOrder(activity, candidates, fallback)
             }
 
@@ -201,6 +200,9 @@ object RomPrivatePermissionRouter {
     @Suppress("DEPRECATION")
     private fun openScreeningRole(activity: Activity): Boolean {
         val fallback = appDetailsIntent(activity.packageName)
+        if (PermissionHealthChecker.isCallScreeningRoleHeld(activity)) {
+            return tryIntentsInOrder(activity, listOf(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)), fallback)
+        }
         val roleIntent = createScreeningRoleIntent(activity)
         if (roleIntent != null) {
             try {
@@ -219,8 +221,11 @@ object RomPrivatePermissionRouter {
         val huaweiList = listOf(
             Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")),
             Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity")),
+            Intent().setComponent(ComponentName("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity")),
+            Intent().setComponent(ComponentName("com.hihonor.systemmanager", "com.hihonor.systemmanager.appcontrol.activity.StartupAppControlActivity")),
             Intent("huawei.intent.action.HSM_BOOTAPP_MANAGER"),
             Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.permissionmanager.ui.MainActivity")),
+            Intent().setComponent(ComponentName("com.hihonor.systemmanager", "com.hihonor.permissionmanager.ui.MainActivity")),
             Intent("huawei.intent.action.HSM_PERMISSION_MANAGER")
         )
         val xiaomiList = listOf(

@@ -19,17 +19,26 @@ import kotlin.system.exitProcess
  */
 class GripUserService : IGripUserService.Stub {
 
+    @Volatile
+    private var appContext: Context? = null
+
+    private val audioBinderToken = android.os.Binder()
+
     constructor() {
         // Shizuku 无参构造兜底：尝试通过 ActivityThread 获取当前 Application 以读取 APK assets
         try {
             val at = Class.forName("android.app.ActivityThread")
             val app = at.getMethod("currentApplication").invoke(null) as? Context
-            if (app != null) com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(app)
+            if (app != null) {
+                appContext = app
+                com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(app)
+            }
         } catch (_: Throwable) {
         }
     }
 
     constructor(context: Context) : this() {
+        appContext = context.applicationContext ?: context
         com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(context)
     }
 
@@ -275,6 +284,142 @@ class GripUserService : IGripUserService.Stub {
         }
     }
 
+    private fun getAudioService(): Any? {
+        return try {
+            val smClass = Class.forName("android.os.ServiceManager")
+            val getService: Method = smClass.getMethod("getService", String::class.java)
+            val binder = getService.invoke(null, "audio") as? android.os.IBinder ?: return null
+            val stubClass = Class.forName("android.media.IAudioService\$Stub")
+            val asInterface = stubClass.getMethod("asInterface", android.os.IBinder::class.java)
+            asInterface.invoke(null, binder)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    override fun setSpeakerphoneOn(on: Boolean): Boolean {
+        val callingPkg = if (android.os.Process.myUid() == 2000) "com.android.shell" else "com.gripsense.caller"
+        // 1. API 31+ 优先尝试通过 AudioManager.setCommunicationDevice / clearCommunicationDevice
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try {
+                val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                if (am != null) {
+                    if (on) {
+                        val speaker = am.availableCommunicationDevices.firstOrNull {
+                            it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        }
+                        if (speaker != null && am.setCommunicationDevice(speaker)) {
+                            return true
+                        }
+                    } else {
+                        am.clearCommunicationDevice()
+                        return true
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        // 2. 反射调用 IAudioService.setSpeakerphoneOn（兼容各 Android 版本重载）
+        try {
+            val audioService = getAudioService()
+            if (audioService != null) {
+                val methods = audioService.javaClass.methods
+                    .filter { it.name == "setSpeakerphoneOn" }
+                    .sortedBy { it.parameterTypes.size }
+                for (m in methods) {
+                    val args = ArrayList<Any?>()
+                    var supported = true
+                    for (p in m.parameterTypes) {
+                        when {
+                            p == Boolean::class.javaPrimitiveType || p == Boolean::class.javaObjectType -> args.add(on)
+                            p == android.os.IBinder::class.java -> args.add(audioBinderToken)
+                            p == String::class.java -> args.add(callingPkg)
+                            p == Int::class.javaPrimitiveType || p == Int::class.javaObjectType -> args.add(0)
+                            else -> {
+                                supported = false
+                                break
+                            }
+                        }
+                    }
+                    if (!supported) continue
+                    try {
+                        m.isAccessible = true
+                        val res = m.invoke(audioService, *args.toTypedArray())
+                        if (res is Boolean && !res) continue
+                        return true
+                    } catch (_: Throwable) {
+                        continue
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        // 3. AudioManager 传统接口兜底
+        try {
+            val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            if (am != null) {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = on
+                return true
+            }
+        } catch (_: Throwable) {
+        }
+        return false
+    }
+
+    override fun setMicrophoneMute(muted: Boolean): Boolean {
+        val callingPkg = if (android.os.Process.myUid() == 2000) "com.android.shell" else "com.gripsense.caller"
+        // 1. 反射调用 IAudioService.setMicrophoneMute（匹配常见重载：(Boolean, String, Int, String) / (Boolean, String, Int) / (Boolean, String)）
+        try {
+            val audioService = getAudioService()
+            if (audioService != null) {
+                val methods = audioService.javaClass.methods
+                    .filter { it.name == "setMicrophoneMute" }
+                    .sortedByDescending { it.parameterTypes.size }
+                for (m in methods) {
+                    val params = m.parameterTypes
+                    val args: Array<Any?>? = when {
+                        params.size == 4 &&
+                            (params[0] == Boolean::class.javaPrimitiveType || params[0] == Boolean::class.javaObjectType) &&
+                            params[1] == String::class.java &&
+                            (params[2] == Int::class.javaPrimitiveType || params[2] == Int::class.javaObjectType) &&
+                            params[3] == String::class.java -> arrayOf(muted, callingPkg, 0, null)
+                        params.size == 3 &&
+                            (params[0] == Boolean::class.javaPrimitiveType || params[0] == Boolean::class.javaObjectType) &&
+                            params[1] == String::class.java &&
+                            (params[2] == Int::class.javaPrimitiveType || params[2] == Int::class.javaObjectType) -> arrayOf(muted, callingPkg, 0)
+                        params.size == 2 &&
+                            (params[0] == Boolean::class.javaPrimitiveType || params[0] == Boolean::class.javaObjectType) &&
+                            params[1] == String::class.java -> arrayOf(muted, callingPkg)
+                        params.size == 1 &&
+                            (params[0] == Boolean::class.javaPrimitiveType || params[0] == Boolean::class.javaObjectType) -> arrayOf(muted)
+                        else -> null
+                    }
+                    if (args == null) continue
+                    try {
+                        m.isAccessible = true
+                        val res = m.invoke(audioService, *args)
+                        if (res is Boolean && !res) continue
+                        return true
+                    } catch (_: Throwable) {
+                        continue
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        // 2. AudioManager 兜底
+        try {
+            val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            if (am != null) {
+                am.isMicrophoneMute = muted
+                return true
+            }
+        } catch (_: Throwable) {
+        }
+        return false
+    }
+
     private fun pushLatestSnapshot() {
         val now = SystemClock.elapsedRealtime()
         val snap = TouchFeatureSnapshot.fromData(extractor.getFeatureData(now))
@@ -302,7 +447,7 @@ class GripUserService : IGripUserService.Stub {
     }
 
     companion object {
-        const val PROTOCOL_VERSION: Int = 13
+        const val PROTOCOL_VERSION: Int = 14
         private val SAFE_ARG_REGEX = Regex("^[A-Za-z0-9._/]+$")
     }
 }

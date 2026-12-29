@@ -92,7 +92,7 @@ class CapsuleAnimator {
             }
         }
         timeoutRunnable = timeout
-        handler.postDelayed(timeout, 220L)
+        handler.postDelayed(timeout, 300L)
     }
 
     /**
@@ -147,7 +147,7 @@ class CapsuleAnimator {
                 }
             }
             timeoutRunnable = timeout2
-            handler.postDelayed(timeout2, 120L)
+            handler.postDelayed(timeout2, 280L)
         }
 
         val anim1 = buildSpring(view, oldSideOutOffsetX, 1380f, 0.90f)
@@ -180,7 +180,7 @@ class CapsuleAnimator {
             }
         }
         timeoutRunnable = timeout1
-        handler.postDelayed(timeout1, 85L)
+        handler.postDelayed(timeout1, 180L)
     }
 
     fun flingBack(view: View) {

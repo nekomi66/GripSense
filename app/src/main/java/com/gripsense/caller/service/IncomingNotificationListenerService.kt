@@ -1,7 +1,9 @@
 package com.gripsense.caller.service
 
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.gripsense.caller.permission.PermissionHealthChecker
 import com.gripsense.caller.statemachine.CallRuntime
 
 /**
@@ -17,7 +19,9 @@ class IncomingNotificationListenerService : NotificationListenerService() {
         super.onListenerConnected()
         com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance = this
         CallRuntime.onNotificationListenerConnected(this)
-        CallOverlayService.ensureRunning(this)
+        if (Settings.canDrawOverlays(this)) {
+            CallOverlayService.ensureRunning(this)
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -28,9 +32,11 @@ class IncomingNotificationListenerService : NotificationListenerService() {
         super.onListenerDisconnected()
         // 发布前加固（Kimi 审查 P0）：监听被系统断开后主动请求重绑，
         // 否则划掉最近任务/系统回收后监听静默失效、来电胶囊永不出现。
-        try {
-            requestRebind(android.content.ComponentName(this, IncomingNotificationListenerService::class.java))
-        } catch (_: Throwable) {
+        if (PermissionHealthChecker.isNotificationListenerEnabled(this)) {
+            try {
+                requestRebind(android.content.ComponentName(this, IncomingNotificationListenerService::class.java))
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -60,6 +66,7 @@ class IncomingNotificationListenerService : NotificationListenerService() {
     companion object {
         fun kick(context: android.content.Context) {
             if (com.gripsense.caller.statemachine.IncomingNotificationListenerHolder.activeInstance != null) return
+            if (!PermissionHealthChecker.isNotificationListenerEnabled(context)) return
             try {
                 requestRebind(
                     android.content.ComponentName(

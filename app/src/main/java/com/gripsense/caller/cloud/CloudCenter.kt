@@ -5,11 +5,13 @@ import android.os.Looper
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -218,7 +220,9 @@ object CloudCenter {
             JSONArray(raw)
         } else {
             val root = JSONObject(raw)
-            root.optJSONArray("announcements") ?: root.optJSONArray("items") ?: JSONArray()
+            root.optJSONArray("announcements")
+                ?: root.optJSONArray("items")
+                ?: throw JSONException("Missing announcements/items array")
         }
         val today = LocalDate.now()
         val list = ArrayList<Announcement>()
@@ -245,7 +249,7 @@ object CloudCenter {
                     id = id,
                     title = title.ifEmpty { "公告" },
                     content = content,
-                    level = o.optStringSafe("level", "info").lowercase(),
+                    level = o.optStringSafe("level", "info").lowercase(Locale.ROOT),
                     link = link,
                     linkLabel = o.optStringSafe("linkLabel").takeIf { it.isNotBlank() },
                     publishedAt = o.optStringSafe("publishedAt"),

@@ -88,6 +88,33 @@ class CallActionExecutor(private val context: Context) {
             }
         } else {
             if (session.isCarrierCall) {
+                if (session.isSecondaryInCall) {
+                    val hasOngoingPi = session.declineActionIntent != null
+                    return when (step) {
+                        0 -> if (hasOngoingPi) {
+                            val ok = sendPendingIntentWithOptions(session.declineActionIntent)
+                            StepAttempt(step, "通话通知「挂断」Action", ok)
+                        } else {
+                            val ok = callTelecomEnd()
+                            StepAttempt(step, "TelecomManager.endCall()", ok)
+                        }
+                        1 -> if (hasOngoingPi) {
+                            val ok = callTelecomEnd()
+                            StepAttempt(step, "TelecomManager.endCall()", ok)
+                        } else {
+                            val ok = ShizukuManager.isReady() && ShizukuManager.telecomAction(2)
+                            StepAttempt(step, "Shizuku 调用 Telecom 挂断接口", ok)
+                        }
+                        2 -> {
+                            val ok = ShizukuManager.isReady() && ShizukuManager.telecomAction(2)
+                            StepAttempt(step, "Shizuku 调用 Telecom 挂断接口", ok)
+                        }
+                        else -> {
+                            val ok = ShizukuManager.isReady() && ShizukuManager.sendKeyEvent(KEYCODE_ENDCALL)
+                            StepAttempt(step, "Shizuku 注入挂断键(KEYCODE_ENDCALL=6)", ok)
+                        }
+                    }
+                }
                 return when (step) {
                     0 -> {
                         val ok = callTelecomEnd()
@@ -151,6 +178,7 @@ class CallActionExecutor(private val context: Context) {
 
     /**
      * 使用 7 参数 send 并附带后台启动允许的 options Bundle（Android 10–13 兼容与 Android 14+ PendingIntent BAL 优化）。
+     * 若非 CanceledException 异常则降级到无参 pi.send()。
      */
     private fun sendPendingIntentWithOptions(pi: PendingIntent?): Boolean {
         if (pi == null) return false
@@ -161,7 +189,12 @@ class CallActionExecutor(private val context: Context) {
         } catch (_: PendingIntent.CanceledException) {
             false
         } catch (_: Throwable) {
-            false
+            try {
+                pi.send()
+                true
+            } catch (_: Throwable) {
+                false
+            }
         }
     }
 
@@ -221,6 +254,32 @@ class CallActionExecutor(private val context: Context) {
         }
     }
 
+    fun executeSpeakerToggle(session: CapsuleSession, desiredOn: Boolean): Boolean {
+        HapticUtil.touchTick(context)
+        if (session.speakerActionIntent != null && sendPendingIntentWithOptions(session.speakerActionIntent)) {
+            return true
+        }
+        if (audioRouteHelper.setSpeakerOn(desiredOn)) {
+            return true
+        }
+        return ShizukuManager.isReady() && ShizukuManager.setSpeakerphoneOn(desiredOn)
+    }
+
+    fun executeMuteToggle(session: CapsuleSession, desiredMuted: Boolean): Pair<Boolean, Boolean> {
+        HapticUtil.touchTick(context)
+        if (session.muteActionIntent != null && sendPendingIntentWithOptions(session.muteActionIntent)) {
+            return Pair(true, desiredMuted)
+        }
+        val local = audioRouteHelper.setMicrophoneMute(desiredMuted)
+        if (local.first) {
+            return local
+        }
+        if (ShizukuManager.isReady() && ShizukuManager.setMicrophoneMute(desiredMuted)) {
+            return Pair(true, desiredMuted)
+        }
+        return Pair(false, audioRouteHelper.isMicrophoneMuted())
+    }
+
     fun setSpeakerOn(on: Boolean): Boolean {
         HapticUtil.touchTick(context)
         return audioRouteHelper.setSpeakerOn(on)
@@ -232,7 +291,7 @@ class CallActionExecutor(private val context: Context) {
     }
 
     companion object {
-        private const val KEYCODE_ENDCALL = 6
-        private const val KEYCODE_HEADSETHOOK = 79
+        private const val KEYCODE_ENDCALL = android.view.KeyEvent.KEYCODE_ENDCALL
+        private const val KEYCODE_HEADSETHOOK = android.view.KeyEvent.KEYCODE_HEADSETHOOK
     }
 }

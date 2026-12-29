@@ -203,7 +203,7 @@ class OverlayWindowController(private val context: Context) {
             CapsuleFormStyle.CLASSIC_BUTTONS,
             CapsuleFormStyle.SWIPE_VERTICAL -> context.resources.getDimensionPixelSize(R.dimen.capsule_width)
             CapsuleFormStyle.BUBBLE_SLIM -> context.resources.getDimensionPixelSize(R.dimen.capsule_b_width)
-            CapsuleFormStyle.HORIZONTAL_BAR -> ScreenMetricsUtil.dp(context, if (inCall) 226f else 188f)
+            CapsuleFormStyle.HORIZONTAL_BAR -> ScreenMetricsUtil.dp(context, if (inCall) 236f else 204f)
             CapsuleFormStyle.MINI_FLOATING -> ScreenMetricsUtil.dp(context, 54f)
         }
     }
@@ -312,13 +312,7 @@ class OverlayWindowController(private val context: Context) {
             }
             // 同侧新来电会话：替换内容与定位目标 Y，但保持平滑不闪烁重排
             currentSession = session
-            existing.bind(
-                session, redactForDisplay,
-                CapsuleMaterialMode.fromName(prefs.materialModeName),
-                isBlurActive(), prefs.layoutModeB,
-                shouldUseMicMute(session), animateShimmer = true,
-                formStyle = prefs.capsuleFormStyle
-            )
+            bindCapsule(existing, session, animateShimmer = true)
             val lp = layoutParams
             if (lp != null) {
                 lp.gravity = gravityForSide(activeSide)
@@ -346,17 +340,26 @@ class OverlayWindowController(private val context: Context) {
         currentTargetRatio = targetRatio
 
         val view = CapsuleView(context, viewCallbacks)
+        bindCapsule(view, session, animateShimmer = false)
+
+        val screenH = ScreenMetricsUtil.screenSize(context).y.toFloat()
+        val clampedRatio = ScreenMetricsUtil.clampTargetRatio(targetRatio)
+        val estimatedCenterOffset = view.primaryCenterOffsetInView()
+        val estimatedY = (clampedRatio * screenH - estimatedCenterOffset)
+            .roundToInt()
+            .coerceIn(0, (screenH * 0.88f).roundToInt().coerceAtLeast(0))
+
         val lp = WindowManager.LayoutParams().apply {
             type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             format = PixelFormat.TRANSLUCENT
-            width = desiredWindowWidthPx(null, session.isSecondaryInCall)
+            width = desiredWindowWidthPx(view, session.isSecondaryInCall)
             height = WindowManager.LayoutParams.WRAP_CONTENT
             gravity = gravityForSide(session.side)
             x = edgeInsetPx()
-            y = 0
+            y = estimatedY
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -387,15 +390,6 @@ class OverlayWindowController(private val context: Context) {
         layoutParams = lp
         isWindowVisible = true
 
-        view.bind(
-            session, redactForDisplay,
-            CapsuleMaterialMode.fromName(prefs.materialModeName),
-            isBlurActive(), prefs.layoutModeB,
-            shouldUseMicMute(session), animateShimmer = false,
-            formStyle = prefs.capsuleFormStyle
-        )
-
-        applyTargetRatio(targetRatio)
         animator.slideIn(view, offScreenOffsetX(session.side))
     }
 
@@ -415,14 +409,8 @@ class OverlayWindowController(private val context: Context) {
         val view = capsuleView ?: return
         currentSession = session
         val displaySession = if (pendingSide != null) session.copy(side = activeSide) else session
-        // 不触碰 lp.y 与 targetRatio，严格保持弹出即锁定
-        view.bind(
-            displaySession, redactForDisplay,
-            CapsuleMaterialMode.fromName(prefs.materialModeName),
-            isBlurActive(), prefs.layoutModeB,
-            shouldUseMicMute(displaySession), animateShimmer = false,
-            formStyle = prefs.capsuleFormStyle
-        )
+        // 不触碰 lp.y 与 targetRatio，严格保持弹出即锁定（仅防 2→3 键增高时底边越界）
+        bindCapsule(view, displaySession, animateShimmer = false)
         val lp = layoutParams
         if (lp != null && view.parent != null) {
             val targetW = desiredWindowWidthPx(view, displaySession.isSecondaryInCall)
@@ -433,6 +421,24 @@ class OverlayWindowController(private val context: Context) {
                 } catch (_: RuntimeException) {
                 }
                 updateGestureExclusion()
+            }
+        }
+        view.post {
+            val currentLp = layoutParams ?: return@post
+            if (capsuleView !== view || view.parent == null || view.height <= 0) return@post
+            val screenH = ScreenMetricsUtil.screenSize(context).y
+            if (currentLp.y + view.height > screenH) {
+                val maxY = (screenH - view.height).coerceAtLeast(0)
+                if (currentLp.y != maxY) {
+                    currentLp.y = maxY
+                    val centerOffset = view.primaryCenterOffsetInView()
+                    currentTargetRatio = ((currentLp.y + centerOffset) / screenH.toFloat()).coerceIn(0.30f, 0.80f)
+                    try {
+                        windowManager?.updateViewLayout(view, currentLp)
+                    } catch (_: RuntimeException) {
+                    }
+                    updateGestureExclusion()
+                }
             }
         }
     }
@@ -459,13 +465,7 @@ class OverlayWindowController(private val context: Context) {
             if (reconciled != null) {
                 currentSession = reconciled
                 currentYSourceTag = ySourceTag
-                view.bind(
-                    reconciled, redactForDisplay,
-                    CapsuleMaterialMode.fromName(prefs.materialModeName),
-                    isBlurActive(), prefs.layoutModeB,
-                    shouldUseMicMute(reconciled), animateShimmer = false,
-                    formStyle = prefs.capsuleFormStyle
-                )
+                bindCapsule(view, reconciled, animateShimmer = false)
                 applyTargetRatio(newRatio)
             }
             return true
@@ -487,13 +487,7 @@ class OverlayWindowController(private val context: Context) {
                 pendingSide = null
                 val latestSession = (currentSession ?: sessionToBind).copy(side = targetSide)
                 currentSession = latestSession
-                view.bind(
-                    latestSession, redactForDisplay,
-                    CapsuleMaterialMode.fromName(prefs.materialModeName),
-                    isBlurActive(), prefs.layoutModeB,
-                    shouldUseMicMute(latestSession), animateShimmer = false,
-                    formStyle = prefs.capsuleFormStyle
-                )
+                bindCapsule(view, latestSession, animateShimmer = false)
                 lp.gravity = gravityForSide(targetSide)
                 lp.x = edgeInsetPx()
                 lp.width = desiredWindowWidthPx(view, latestSession.isSecondaryInCall)
@@ -515,6 +509,21 @@ class OverlayWindowController(private val context: Context) {
         return true
     }
 
+    private fun bindCapsule(
+        view: CapsuleView,
+        session: CapsuleSession,
+        animateShimmer: Boolean
+    ) {
+        val appearance = prefs.readCapsuleAppearance(isBlurActive())
+        view.bind(
+            session = session,
+            redact = redactForDisplay,
+            appearance = appearance,
+            useMicMuteButton = shouldUseMicMute(session),
+            animateShimmer = animateShimmer
+        )
+    }
+
     private fun shouldUseMicMute(session: CapsuleSession): Boolean {
         if (!session.isSecondaryInCall) return false
         return hostCallbacks?.isBluetoothMicMutePreferred() ?: prefs.bluetoothMicMuteMode
@@ -525,13 +534,7 @@ class OverlayWindowController(private val context: Context) {
         val s = currentSession ?: return
         val displaySession = if (pendingSide != null) s.copy(side = activeSide) else s
         // 只改视觉，绝不触碰 Y（弹出即锁定 Y 轴）
-        view.bind(
-            displaySession, redactForDisplay,
-            CapsuleMaterialMode.fromName(prefs.materialModeName),
-            isBlurActive(), prefs.layoutModeB,
-            shouldUseMicMute(displaySession), animateShimmer = false,
-            formStyle = prefs.capsuleFormStyle
-        )
+        bindCapsule(view, displaySession, animateShimmer = false)
         val lp = layoutParams
         if (lp != null) {
             lp.x = edgeInsetPx()

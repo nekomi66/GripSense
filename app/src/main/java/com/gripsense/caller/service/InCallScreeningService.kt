@@ -1,11 +1,13 @@
 package com.gripsense.caller.service
 
 import android.os.Build
+import android.provider.Settings
 import android.telecom.Call
 import android.telecom.CallScreeningService
 import android.telecom.CallScreeningService.CallResponse
 import androidx.annotation.RequiresApi
 import com.gripsense.caller.extract.ContactEnricher
+import com.gripsense.caller.statemachine.CallRuntime
 
 /**
  * 运营商号码兜底服务（Android 10+，无需设为默认电话应用，只需在系统来电筛选角色中勾选）。
@@ -17,24 +19,26 @@ import com.gripsense.caller.extract.ContactEnricher
 class InCallScreeningService : CallScreeningService() {
 
     override fun onScreenCall(callDetails: Call.Details) {
+        // 立即放行，绝不拦截或延迟来电
+        try {
+            respondToCall(
+                callDetails,
+                CallResponse.Builder().setDisallowCall(false).build()
+            )
+        } catch (_: Throwable) {
+        }
         try {
             if (callDetails.callDirection == Call.Details.DIRECTION_INCOMING) {
-                CallOverlayService.ensureRunning(this)
                 val number = callDetails.handle?.schemeSpecificPart
                 if (!number.isNullOrBlank()) {
                     ContactEnricher.recordScreeningNumber(number)
                 }
+                CallRuntime.onCarrierIncomingHint(number)
+                if (Settings.canDrawOverlays(this)) {
+                    CallOverlayService.ensureRunning(this)
+                }
             }
         } catch (_: Throwable) {
-        } finally {
-            // 立即放行，绝不拦截来电
-            try {
-                respondToCall(
-                    callDetails,
-                    CallResponse.Builder().setDisallowCall(false).build()
-                )
-            } catch (_: Throwable) {
-            }
         }
     }
 }

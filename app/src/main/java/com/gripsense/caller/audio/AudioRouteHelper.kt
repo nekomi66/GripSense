@@ -46,17 +46,39 @@ class AudioRouteHelper(private val context: Context) {
         return try {
             val am = audioManager ?: return false
             if (Build.VERSION.SDK_INT >= 31) {
-                if (enabled) {
+                val commOk = if (enabled) {
                     val speaker = am.availableCommunicationDevices.firstOrNull {
                         it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                     }
-                    if (speaker != null && am.setCommunicationDevice(speaker)) {
-                        return true
+                    val ok = if (speaker != null) {
+                        runCatching { am.setCommunicationDevice(speaker) }.getOrDefault(false)
+                    } else {
+                        false
                     }
+                    runCatching { am.isSpeakerphoneOn = true }
+                    ok
                 } else {
-                    am.clearCommunicationDevice()
-                    return true
+                    val targetDevice = am.availableCommunicationDevices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    }
+                    val ok = if (targetDevice != null) {
+                        runCatching { am.setCommunicationDevice(targetDevice) }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+                    val clearedOrSet = if (ok) {
+                        true
+                    } else {
+                        runCatching { am.clearCommunicationDevice(); true }.getOrDefault(false)
+                    }
+                    runCatching { am.isSpeakerphoneOn = false }
+                    clearedOrSet
                 }
+                return commOk || am.isSpeakerphoneOn == enabled
             }
             if (am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_IN_COMMUNICATION) {
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -76,13 +98,22 @@ class AudioRouteHelper(private val context: Context) {
         }
     }
 
+    fun setMicrophoneMute(desiredMuted: Boolean): Pair<Boolean, Boolean> {
+        return try {
+            val am = audioManager ?: return Pair(false, false)
+            am.isMicrophoneMute = desiredMuted
+            val actual = am.isMicrophoneMute
+            Pair(actual == desiredMuted, actual)
+        } catch (_: Throwable) {
+            Pair(false, isMicrophoneMuted())
+        }
+    }
+
     fun toggleMicrophoneMute(): Pair<Boolean, Boolean> {
         return try {
             val am = audioManager ?: return Pair(false, false)
             val next = !am.isMicrophoneMute
-            am.isMicrophoneMute = next
-            val actual = am.isMicrophoneMute
-            Pair(actual == next, actual)
+            setMicrophoneMute(next)
         } catch (_: Throwable) {
             Pair(false, isMicrophoneMuted())
         }

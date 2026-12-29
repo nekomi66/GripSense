@@ -5,6 +5,11 @@ import android.hardware.display.DisplayManager
 import com.gripsense.caller.data.PrefsRepository
 import com.gripsense.caller.shizuku.ShizukuManager
 
+import android.os.Looper
+import android.os.SystemClock
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
  * 前台应用黑名单与形态避让：
  * - 用户自定义黑名单包名（Shizuku 可用时读取前台包名精确匹配）
@@ -18,6 +23,14 @@ class ForegroundBlacklistFilter(private val context: Context) {
     private val displayManager: DisplayManager? =
         context.getSystemService(DisplayManager::class.java)
 
+    @Volatile
+    private var cachedForegroundPkg: String? = null
+
+    @Volatile
+    private var cachedForegroundMs: Long = 0L
+
+    private val refreshInFlight = AtomicBoolean(false)
+
     companion object {
         private val CAMERA_PACKAGES = setOf(
             "com.huawei.camera", "com.android.camera", "com.android.camera2",
@@ -28,6 +41,9 @@ class ForegroundBlacklistFilter(private val context: Context) {
             "com.tencent.tmgp.sgame", "com.tencent.tmgp.pubgmhd", "com.miHoYo.Yuanshen",
             "com.miHoYo.hkrpg", "com.tencent.jkchess"
         )
+        private val queryExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "grip-fg-pkg").apply { isDaemon = true }
+        }
     }
 
     /**
@@ -42,9 +58,12 @@ class ForegroundBlacklistFilter(private val context: Context) {
             return "检测到投屏/外接演示屏幕，已静默避让"
         }
 
-        val foregroundPkg = ShizukuManager.getForegroundPackageCached()
-
         val blacklist = prefsNow.blacklistPackages
+        val needFgPkg = blacklist.isNotEmpty() || prefsNow.autoAvoidCameraGame
+        if (!needFgPkg) return null
+
+        val foregroundPkg = readForegroundPackageNonBlocking()
+
         if (!foregroundPkg.isNullOrBlank() && blacklist.contains(foregroundPkg)) {
             return "前台应用 $foregroundPkg 在黑名单中，已静默避让"
         }
@@ -60,6 +79,34 @@ class ForegroundBlacklistFilter(private val context: Context) {
             }
         }
         return null
+    }
+
+    private fun readForegroundPackageNonBlocking(): String? {
+        if (!ShizukuManager.isReady()) return null
+        val nowMs = SystemClock.elapsedRealtime()
+        val cacheAge = nowMs - cachedForegroundMs
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            if (cacheAge > 1200L) {
+                val pkg = ShizukuManager.getForegroundPackageCached()
+                cachedForegroundPkg = pkg
+                cachedForegroundMs = nowMs
+            }
+            return cachedForegroundPkg
+        }
+        // 主线程绝不阻塞在 Binder IPC 上：仅读短时缓存并异步刷新
+        if (cacheAge > 1500L && refreshInFlight.compareAndSet(false, true)) {
+            queryExecutor.execute {
+                try {
+                    val pkg = ShizukuManager.getForegroundPackageCached()
+                    cachedForegroundPkg = pkg
+                    cachedForegroundMs = SystemClock.elapsedRealtime()
+                } catch (_: Throwable) {
+                } finally {
+                    refreshInFlight.set(false)
+                }
+            }
+        }
+        return if (cacheAge <= 8000L) cachedForegroundPkg else null
     }
 
     fun isPresentationDisplayActive(): Boolean {

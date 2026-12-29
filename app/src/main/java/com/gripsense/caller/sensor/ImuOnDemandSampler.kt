@@ -43,6 +43,9 @@ class ImuOnDemandSampler(
     @Volatile
     private var lastEventMs: Long = 0L
 
+    @Volatile
+    private var startedAtMs: Long = 0L
+
     private var thread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val mainHandler = Handler(android.os.Looper.getMainLooper())
@@ -122,14 +125,17 @@ class ImuOnDemandSampler(
             return
         }
 
+        val now = SystemClock.elapsedRealtime()
+        startedAtMs = now
         running = true
-        model.forceOpenDynamicWindow(SystemClock.elapsedRealtime(), 1200L)
+        model.forceOpenDynamicWindow(now, 1200L)
     }
 
     @Synchronized
     fun stop() {
         running = false
         lastEventMs = 0L
+        startedAtMs = 0L
         mainHandler.removeCallbacksAndMessages(null)
         try {
             sensorManager?.unregisterListener(listener)
@@ -145,10 +151,10 @@ class ImuOnDemandSampler(
     }
 
     @Synchronized
-    fun reRegisterIfNoEvents(maxAgeMs: Long = 600L): Boolean {
+    fun reRegisterIfNoEvents(maxAgeMs: Long = 1500L): Boolean {
         if (!running) return false
         val now = SystemClock.elapsedRealtime()
-        val age = if (lastEventMs == 0L) Long.MAX_VALUE else (now - lastEventMs)
+        val age = now - (if (lastEventMs == 0L) startedAtMs else lastEventMs)
         if (age < maxAgeMs) return false
         stop()
         start()
@@ -172,6 +178,7 @@ class ImuOnDemandSampler(
         calibrationDone = prefs.calibrationDone,
         hasGravityMidpoint = prefs.gravityMidpointLearned,
         gravityMidpointRad = prefs.gravityMidpointRad,
-        gravityMidpointSign = prefs.gravityMidpointSign
+        gravityMidpointSign = prefs.gravityMidpointSign,
+        responseSensitivity = prefs.responseSensitivity
     )
 }

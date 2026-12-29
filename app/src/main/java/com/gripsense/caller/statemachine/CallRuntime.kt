@@ -71,7 +71,9 @@ import kotlin.math.roundToInt
 @Suppress("DEPRECATION")
 object CallRuntime : OverlayWindowController.HostCallbacks {
 
+    private const val PROVISIONAL_CARRIER_SESSION_ID = "carrier_ringing_provisional"
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastImuReregisterMs: Long = 0L
 
     // Kimi Flash 三轮排查：真相源=activeNotifications，看门狗以会话存在为准，不靠 phoneState
     private val notificationRemovalTasks = mutableMapOf<String, Runnable>()
@@ -185,19 +187,35 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             if (stack.ringingCount() > 0) ensureWatchdog()
             return
         }
+        val existing = stack.findByNotificationKey(key)
         val sbn = list.firstOrNull { it.key == key }
-        if (sbn == null) {
-            dropSessionByKey(key, reason)
-        } else if (parser.isInCallLike(sbn)) {
-            val sess = stack.findByNotificationKey(key)
-            if (sess != null && !sess.isSecondaryInCall) {
-                transitionSessionToInCall(sess, ongoingSbn = sbn, reason = "已接通，保持免提/静音/挂断通话控制")
-            } else {
-                dropSessionByKey(key, reason)
+        if (existing != null && existing.isSecondaryInCall) {
+            val carrierStillOffhook = existing.isCarrierCall && phoneState == TelephonyManager.CALL_STATE_OFFHOOK
+            val sameKeyOngoing = sbn != null && parser.isInCallLike(sbn)
+            val pkgOngoing = list.any {
+                ((existing.packageName.isNotBlank() && it.packageName == existing.packageName) ||
+                    (existing.isCarrierCall && parser.isCarrierPackage(it.packageName))) &&
+                    parser.isInCallLike(it)
             }
-        } else {
-            if (stack.ringingCount() > 0) ensureWatchdog()
+            if (carrierStillOffhook || sameKeyOngoing || pkgOngoing) {
+                return
+            }
+            removeInCallSessionConfirmed(existing, "通话已结束，侧边通话面板已同步销毁")
+            return
         }
+        if (existing != null && !existing.isSecondaryInCall) {
+            if (sbn != null && parser.isInCallLike(sbn)) {
+                transitionSessionToInCall(existing, ongoingSbn = sbn, reason = "已接通，切换为免提/静音/挂断通话控制")
+                return
+            }
+            if (sbn == null && existing.isCarrierCall && phoneState == TelephonyManager.CALL_STATE_OFFHOOK) {
+                val ongoingSbn = list.firstOrNull { parser.isCarrierPackage(it.packageName) && parser.isInCallLike(it) }
+                transitionSessionToInCall(existing, ongoingSbn = ongoingSbn, reason = "已接通通话，切换为免提/静音/挂断控制")
+                return
+            }
+        }
+        val drop = if (sbn == null) true else parser.isInCallLike(sbn)
+        if (drop) dropSessionByKey(key, reason) else if (stack.ringingCount() > 0) ensureWatchdog()
     }
 
     private fun removeInCallSessionConfirmed(session: CapsuleSession, message: String) {
@@ -218,6 +236,12 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     }
 
     private fun dropSessionByKey(key: String, reason: String) {
+        val target = stack.findByNotificationKey(key)
+        if (target != null && target.isSecondaryInCall && target.isCarrierCall &&
+            phoneState == TelephonyManager.CALL_STATE_OFFHOOK
+        ) {
+            return
+        }
         val removed = stack.removeByNotificationKey(key)
         // 已是三键态的会话不在此路径误删（由 removeInCallSessionConfirmed 统一处理）
         if (removed != null && removed.isSecondaryInCall) {
@@ -239,8 +263,11 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             // 当前正显示通话中三键面板，清理残留响铃记录时绝不动它
             return
         }
-        val rest = stack.activeSessions().filter { !it.collapsedBySwipe && !it.isSimulated && !it.isSecondaryInCall }
         val cur = overlayController.displayedSessionId()
+        if (cur != null && stack.activeSessions().any { it.sessionId == cur && it.isSecondaryInCall }) {
+            return
+        }
+        val rest = stack.activeSessions().filter { !it.collapsedBySwipe && !it.isSimulated && !it.isSecondaryInCall }
         if (cur != null && rest.any { it.sessionId == cur }) {
             if (stack.ringingCount() > 0) ensureWatchdog()
             return
@@ -377,7 +404,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     @Suppress("DEPRECATION")
     private val phoneStateListener = object : PhoneStateListener() {
         override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-            mainHandler.post { handlePhoneStateChanged(state) }
+            mainHandler.post { handlePhoneStateChanged(state, phoneNumber) }
         }
     }
 
@@ -442,7 +469,11 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         }
 
         syncTelemetryWindowVisibility()
-        OverlayEventBus.postTelemetry("STANDBY · IMU 零唤醒 · 待机")
+        if (hasActiveSensorDemand()) {
+            startImuAndFusionLoop()
+        } else {
+            OverlayEventBus.postTelemetry("STANDBY · IMU 零唤醒 · 待机")
+        }
     }
 
     private fun registerScreenReceiver() {
@@ -494,7 +525,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     }
 
     private fun onScreenOn() {
-        if (foregroundPreviewActive || overlayController.isShowing() || labStreaming) {
+        if (hasActiveSensorDemand()) {
             startImuAndFusionLoop()
         }
         ShizukuManager.refreshStatus()
@@ -507,7 +538,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     }
 
     private fun onScreenOff() {
-        if (foregroundPreviewActive) stopImuSamplerNow()
+        if (!hasActiveSensorDemand()) {
+            stopImuSamplerNow()
+        }
         touchStreamRunningCache = false
         ShizukuManager.notifyScreenInteractive(false)
         refreshPrivacyState()
@@ -557,6 +590,83 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         }
     }
 
+    fun onCarrierIncomingHint(number: String?) {
+        mainHandler.post {
+            if (!initialized) return@post
+            if (!number.isNullOrBlank()) {
+                ContactEnricher.recordScreeningNumber(number)
+            }
+            if (!notificationListenerConnected && PermissionHealthChecker.isNotificationListenerEnabled(appContext)) {
+                IncomingNotificationListenerService.kick(appContext)
+            }
+            startImuAndFusionLoop()
+            val activeList = runCatching {
+                IncomingNotificationListenerHolder.activeInstance?.activeNotifications?.toList()
+            }.getOrNull().orEmpty()
+            for (sbn in activeList) {
+                if (parser.isIncomingRingingNotification(sbn) && stack.findByNotificationKey(sbn.key) == null) {
+                    handlePostedStatusBarNotification(sbn)
+                }
+            }
+            val hasCarrierRinging = stack.activeSessions().any {
+                !it.isSimulated && it.isCarrierCall && !it.isSecondaryInCall
+            }
+            if (!hasCarrierRinging && android.provider.Settings.canDrawOverlays(appContext)) {
+                val rawNum = number?.takeIf { it.isNotBlank() }
+                val digits = rawNum?.filter { it.isDigit() }.orEmpty()
+                val displayTitle = when {
+                    digits.length == 11 && digits.startsWith("1") -> "${digits.substring(0, 3)}····${digits.substring(7)}"
+                    digits.length >= 9 -> "${digits.take(3)}···${digits.takeLast(4)}"
+                    rawNum != null -> rawNum
+                    else -> "来电"
+                }
+                val provisional = CapsuleSession(
+                    sessionId = PROVISIONAL_CARRIER_SESSION_ID,
+                    notificationKey = null,
+                    packageName = "com.android.incallui",
+                    sourceLabel = "手机",
+                    title = displayTitle,
+                    subtitle = "手机来电",
+                    titleSp = if (digits.length >= 7) 10.5f else 12f,
+                    isCarrierCall = true,
+                    side = prefs.defaultSide
+                )
+                val immediate = ContactEnricher.enrich(provisional) { enriched ->
+                    mainHandler.post { onContactEnriched(enriched) }
+                }
+                handleNewRingingSession(immediate ?: provisional)
+            }
+        }
+    }
+
+    private fun updateInCallSessionFromSbn(existing: CapsuleSession, sbn: StatusBarNotification) {
+        val n = sbn.notification ?: return
+        val updatedDecline = parser.resolveDeclineIntent(n, sbn.packageName) ?: existing.declineActionIntent
+        val (speakerPi, speakerIsOn) = parser.resolveSpeakerIntent(n)
+        val (mutePi, muteIsOn) = parser.resolveMuteIntent(n)
+        val updated = existing.copy(
+            notificationKey = sbn.key,
+            packageName = sbn.packageName.ifBlank { existing.packageName },
+            declineActionIntent = updatedDecline,
+            speakerActionIntent = speakerPi ?: existing.speakerActionIntent,
+            muteActionIntent = mutePi ?: existing.muteActionIntent,
+            speakerActionIsOn = speakerIsOn ?: existing.speakerActionIsOn,
+            muteActionIsOn = muteIsOn ?: existing.muteActionIsOn
+        )
+        if (existing.notificationKey != sbn.key) {
+            stack.removeById(existing.sessionId)
+        }
+        stack.upsert(updated, preserveCollapsed = true)
+        if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.sessionId == updated.sessionId) {
+            overlayController.updateSessionContent(updated)
+            if (speakerIsOn != null) secondaryTogglePreviewState = speakerIsOn
+            if (muteIsOn != null) secondaryMutePreviewState = muteIsOn
+            if (speakerIsOn != null || muteIsOn != null) {
+                refreshSecondaryButtonVisual()
+            }
+        }
+    }
+
     private fun handlePostedStatusBarNotification(sbn: StatusBarNotification) {
         val n = sbn.notification ?: return
 
@@ -570,19 +680,17 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             val existing = stack.findByNotificationKey(sbn.key)?.takeIf { it.isSecondaryInCall }
                 ?: stack.findInCallByKeyOrPackage(sbn.key, sbn.packageName, parser.isCarrierPackage(sbn.packageName))
                 ?: stack.findByNotificationKey(sbn.key)
+                ?: stack.activeSessions().firstOrNull {
+                    !it.isSimulated && (
+                        (it.packageName.isNotBlank() && it.packageName == sbn.packageName) ||
+                            (it.isCarrierCall && parser.isCarrierPackage(sbn.packageName))
+                        )
+                }
             if (existing != null) {
                 if (!existing.isSecondaryInCall) {
                     transitionSessionToInCall(existing, ongoingSbn = sbn, reason = "已接通，切换为免提/静音/挂断通话控制")
                 } else {
-                    // 已经在通话中态：只同步明确挂断 PendingIntent，绝不改动会话身份或三键状态
-                    val updatedDecline = parser.resolveHangUpIntent(n, sbn.packageName)
-                    if (updatedDecline != null && updatedDecline != existing.declineActionIntent) {
-                        val updated = existing.copy(declineActionIntent = updatedDecline)
-                        stack.upsert(updated, preserveCollapsed = true)
-                        if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.sessionId == updated.sessionId) {
-                            overlayController.updateSessionContent(updated)
-                        }
-                    }
+                    updateInCallSessionFromSbn(existing, sbn)
                 }
             }
             return
@@ -650,19 +758,43 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             return
         }
 
+        // 若此前已通过 InCallScreeningService / CALL_STATE_RINGING 秒弹了临时运营商会话，则原位升级（保留当前侧与窗口，零闪烁）
+        val provisional = if (sessionToShow.isCarrierCall) {
+            stack.activeSessions().firstOrNull { it.sessionId == PROVISIONAL_CARRIER_SESSION_ID }
+        } else {
+            null
+        }
+        if (provisional != null) {
+            stack.removeById(provisional.sessionId)
+            val upgraded = sessionToShow.copy(
+                side = if (overlayController.isShowing()) overlayController.currentSide() else provisional.side,
+                timestampMs = provisional.timestampMs,
+                collapsedBySwipe = provisional.collapsedBySwipe
+            )
+            stack.upsert(upgraded)
+            if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.sessionId == provisional.sessionId) {
+                overlayController.updateSessionContent(upgraded)
+            } else if (!upgraded.collapsedBySwipe) {
+                showRealSession(upgraded, isNewArrival = false)
+            }
+            startRingOverlayWatchdog()
+            return
+        }
+
         handleNewRingingSession(sessionToShow)
     }
 
     private fun onContactEnriched(enriched: CapsuleSession) {
-        val key = enriched.notificationKey ?: return
-        val current = stack.findByNotificationKey(key) ?: return
+        val current = enriched.notificationKey?.let { stack.findByNotificationKey(it) }
+            ?: stack.activeSessions().firstOrNull { it.sessionId == enriched.sessionId }
+            ?: return
         val merged = current.copy(
             title = enriched.title,
             titleSp = enriched.titleSp,
             avatarLabel = enriched.avatarLabel
         )
         stack.upsert(merged)
-        if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.notificationKey == key) {
+        if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.sessionId == merged.sessionId) {
             overlayController.updateSessionContent(merged)
         }
     }
@@ -869,7 +1001,8 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         calibrationDone = prefs.calibrationDone,
         hasGravityMidpoint = prefs.gravityMidpointLearned,
         gravityMidpointRad = prefs.gravityMidpointRad,
-        gravityMidpointSign = prefs.gravityMidpointSign
+        gravityMidpointSign = prefs.gravityMidpointSign,
+        responseSensitivity = prefs.responseSensitivity
     )
 
     /**
@@ -1266,12 +1399,14 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             OverlayEventBus.post("通话中预览：麦克风${if (secondaryMutePreviewState) "已静音" else "已取消静音"}")
             return
         }
-        val (ok, muted) = actionExecutor.toggleMicrophoneMute()
+        val enriched = enrichInCallActionIntents(session)
+        val currentlyMuted = enriched.muteActionIsOn ?: secondaryMutePreviewState
+        val targetMuted = !currentlyMuted
+        val (ok, muted) = actionExecutor.executeMuteToggle(enriched, targetMuted)
         if (ok) {
             secondaryMutePreviewState = muted
             refreshSecondaryButtonVisual()
         }
-        HapticUtil.touchTick(appContext)
         OverlayEventBus.post(if (ok) "麦克风${if (muted) "已静音" else "已取消静音"}" else "麦克风静音切换被系统拒绝")
     }
 
@@ -1314,63 +1449,75 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
     private suspend fun runVerifiedActionLoopInner(session: CapsuleSession, isAnswer: Boolean) {
         val label = if (isAnswer) "接听" else "挂断"
-        val maxSteps = actionExecutor.maxSteps(session, isAnswer)
+        var workingSession = session
+        if (!isAnswer && workingSession.isSecondaryInCall) {
+            val liveSbn = findActiveOngoingSbn(workingSession)
+            val liveDecline = liveSbn?.notification?.let { parser.resolveDeclineIntent(it, liveSbn.packageName) }
+            if (liveDecline != null) {
+                workingSession = workingSession.copy(
+                    notificationKey = liveSbn.key,
+                    declineActionIntent = liveDecline
+                )
+            }
+        }
+        val maxSteps = actionExecutor.maxSteps(workingSession, isAnswer)
         val triedChannels = ArrayList<String>()
+        val pollDelays = longArrayOf(120L, 150L, 200L, 250L, 300L, 400L, 500L)
 
         for (step in 0 until maxSteps) {
             if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
 
-            if (isAnswer && isSessionInCallNow(session)) {
-                finishVerifiedAction(session, isAnswer = true, "已接通通话，切换为免提/静音/挂断控制")
+            if (isAnswer && isSessionInCallNow(workingSession)) {
+                finishVerifiedAction(workingSession, isAnswer = true, "已接通通话，切换为免提/静音/挂断控制")
                 return
             }
 
-            if (isAnswer && session.isCarrierCall) {
+            if (isAnswer && workingSession.isCarrierCall) {
                 val csNow = readCallStateSafe()
-                val stillRingingNow = isNotificationStillRinging(session)
+                val stillRingingNow = isNotificationStillRinging(workingSession)
                 if (csNow == TelephonyManager.CALL_STATE_IDLE && stillRingingNow == false) {
-                    finishVerifiedAction(session, isAnswer = false, "来电已结束，已停止接听重试")
+                    finishVerifiedAction(workingSession, isAnswer = false, "来电已结束，已停止接听重试")
                     return
                 }
             }
 
             // 发送前先检查是否已达成（例如用户已在顶部横幅手动接听/挂断）
-            val preState = verifyDesiredCallState(session, isAnswer)
+            val preState = verifyDesiredCallState(workingSession, isAnswer)
             if (preState == VerifyState.REACHED) {
-                finishVerifiedAction(session, isAnswer, "电话已处于${label}后状态")
+                finishVerifiedAction(workingSession, isAnswer, "电话已处于${label}后状态")
                 return
             }
 
-            val attempt = withContext(Dispatchers.IO) { actionExecutor.executeStep(session, isAnswer, step) }
+            val attempt = withContext(Dispatchers.IO) { actionExecutor.executeStep(workingSession, isAnswer, step) }
             OverlayEventBus.post("正在$label：尝试「${attempt.channelLabel}」...")
             triedChannels.add("${attempt.channelLabel}${if (attempt.dispatched) "" else "（未能发送）"}")
 
             if (attempt.dispatched) {
-                // 最多等待约 2.1s 观察真实状态变化（每 700ms 查一次）
-                repeat(3) {
-                    delay(700L)
+                // 快速自适应轮询观察真实状态变化（总计约 1.92s，120ms 起即可首帧捕获状态切换）
+                for (waitMs in pollDelays) {
+                    delay(waitMs)
                     if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
-                    if (isAnswer && isSessionInCallNow(session)) {
-                        finishVerifiedAction(session, isAnswer = true, "已接通通话，切换为免提/静音/挂断控制")
+                    if (isAnswer && isSessionInCallNow(workingSession)) {
+                        finishVerifiedAction(workingSession, isAnswer = true, "已接通通话，切换为免提/静音/挂断控制")
                         return
                     }
-                    if (isAnswer && session.isCarrierCall) {
+                    if (isAnswer && workingSession.isCarrierCall) {
                         val csWait = readCallStateSafe()
-                        val stillRingingWait = isNotificationStillRinging(session)
+                        val stillRingingWait = isNotificationStillRinging(workingSession)
                         if (csWait == TelephonyManager.CALL_STATE_IDLE && stillRingingWait == false) {
-                            finishVerifiedAction(session, isAnswer = false, "来电已结束，已停止接听重试")
+                            finishVerifiedAction(workingSession, isAnswer = false, "来电已结束，已停止接听重试")
                             return
                         }
                     }
-                    val st = verifyDesiredCallState(session, isAnswer)
+                    val st = verifyDesiredCallState(workingSession, isAnswer)
                     if (st == VerifyState.REACHED) {
-                        finishVerifiedAction(session, isAnswer, "已通过「${attempt.channelLabel}」完成$label")
+                        finishVerifiedAction(workingSession, isAnswer, "已通过「${attempt.channelLabel}」完成$label")
                         return
                     }
                 }
                 // 若通道已投递但无法核验（例如缺少电话权限且通知监听又断开），对投递成功的 PendingIntent 记为待确认成功处理：
-                if (stUnverifiableButDispatched(isAnswer, session)) {
-                    finishVerifiedAction(session, isAnswer, "已向「${attempt.channelLabel}」发送$label 指令（未获状态回执，请留意系统提示）")
+                if (stUnverifiableButDispatched(isAnswer, workingSession)) {
+                    finishVerifiedAction(workingSession, isAnswer, "已向「${attempt.channelLabel}」发送$label 指令（未获状态回执，请留意系统提示）")
                     return
                 }
             }
@@ -1379,7 +1526,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         // 所有通道均未确认生效：绝不收起面板，保留给用户重试或下拉系统横幅，并给出明确诊断
         pendingActionSessionId = null
         HapticUtil.declineDouble(appContext)
-        val hint = buildFailureDiagnostic(session, isAnswer, triedChannels)
+        val hint = buildFailureDiagnostic(workingSession, isAnswer, triedChannels)
         OverlayEventBus.post("【${label}未生效】侧边面板已保留。$hint")
     }
 
@@ -1393,6 +1540,49 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             appContext.getSystemService(TelephonyManager::class.java)?.callState ?: -1
         } catch (_: Throwable) {
             -1
+        }
+    }
+
+    private fun findActiveOngoingSbn(session: CapsuleSession): StatusBarNotification? {
+        val list = runCatching {
+            IncomingNotificationListenerHolder.activeInstance?.activeNotifications?.toList()
+        }.getOrNull().orEmpty()
+        return list.firstOrNull { sbn ->
+            (session.notificationKey != null && sbn.key == session.notificationKey && parser.isInCallLike(sbn)) ||
+                (session.packageName.isNotBlank() && sbn.packageName == session.packageName && parser.isInCallLike(sbn)) ||
+                (session.isCarrierCall && parser.isCarrierPackage(sbn.packageName) && parser.isInCallLike(sbn))
+        }
+    }
+
+    private fun enrichInCallActionIntents(session: CapsuleSession): CapsuleSession {
+        if (session.speakerActionIntent != null && session.muteActionIntent != null) return session
+        val liveSbn = findActiveOngoingSbn(session) ?: return session
+        val n = liveSbn.notification ?: return session
+        val (speakerPi, speakerIsOn) = parser.resolveSpeakerIntent(n)
+        val (mutePi, muteIsOn) = parser.resolveMuteIntent(n)
+        val declinePi = parser.resolveDeclineIntent(n, liveSbn.packageName)
+        return session.copy(
+            notificationKey = liveSbn.key,
+            declineActionIntent = declinePi ?: session.declineActionIntent,
+            speakerActionIntent = speakerPi ?: session.speakerActionIntent,
+            muteActionIntent = mutePi ?: session.muteActionIntent,
+            speakerActionIsOn = speakerIsOn ?: session.speakerActionIsOn,
+            muteActionIsOn = muteIsOn ?: session.muteActionIsOn
+        )
+    }
+
+    private fun isOngoingNotificationStillActive(session: CapsuleSession): Boolean? {
+        if (!notificationListenerConnected) return null
+        return try {
+            val listener = IncomingNotificationListenerHolder.activeInstance ?: return null
+            val list = listener.activeNotifications ?: return null
+            list.any { sbn ->
+                (session.notificationKey != null && sbn.key == session.notificationKey) ||
+                    (session.packageName.isNotBlank() && sbn.packageName == session.packageName && parser.isInCallLike(sbn)) ||
+                    (session.isCarrierCall && parser.isCarrierPackage(sbn.packageName) && parser.isInCallLike(sbn))
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -1411,6 +1601,26 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
     private fun verifyDesiredCallState(session: CapsuleSession, isAnswer: Boolean): VerifyState {
         val cs = readCallStateSafe()
+
+        // P0 挂断核验：通话中态（isSecondaryInCall）绝不能以 isNotificationStillRinging == false 误判为已挂断
+        if (session.isSecondaryInCall && !isAnswer) {
+            if (session.isCarrierCall && cs != -1) {
+                return if (cs == TelephonyManager.CALL_STATE_IDLE) VerifyState.REACHED else VerifyState.NOT_REACHED
+            }
+            val ongoingActive = isOngoingNotificationStillActive(session)
+            return when (ongoingActive) {
+                false -> {
+                    if (session.isCarrierCall && cs == -1 && isAudioInCall()) {
+                        VerifyState.NOT_REACHED
+                    } else {
+                        VerifyState.REACHED
+                    }
+                }
+                true -> VerifyState.NOT_REACHED
+                null -> if (session.isCarrierCall && !isAudioInCall()) VerifyState.REACHED else VerifyState.UNVERIFIABLE
+            }
+        }
+
         val stillRinging = isNotificationStillRinging(session)
         if (session.isCarrierCall && cs != -1) {
             // 呼叫等待场景下系统电话本就处于 OFFHOOK，只要来电通知仍在响铃就不能提前判为已接听
@@ -1476,14 +1686,8 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         pendingActionSessionId = null
         // 无论接听还是挂断，外滑静音过的铃声都应在响铃结束后恢复；接听时同样要恢复。
         actionExecutor.restoreMutedRingIfNeeded()
-        if (isAnswer && !isSessionInCallNow(session)) {
-            val activeNotifs = runCatching {
-                IncomingNotificationListenerHolder.activeInstance?.activeNotifications?.toList()
-            }.getOrNull().orEmpty()
-            val ongoingSbn = activeNotifs.firstOrNull {
-                (session.notificationKey != null && it.key == session.notificationKey) ||
-                    (it.packageName == session.packageName && parser.isInCallLike(it))
-            }
+        if (isAnswer && !isSessionInCallNow(session) && !session.isSecondaryInCall) {
+            val ongoingSbn = findActiveOngoingSbn(session)
             transitionSessionToInCall(session, ongoingSbn = ongoingSbn, reason = message)
             return
         }
@@ -1497,43 +1701,69 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         ongoingSbn: StatusBarNotification?,
         reason: String
     ) {
+        pendingActionJob?.cancel()
+        pendingActionJob = null
+        pendingActionSessionId = null
+
+        source.notificationKey?.let { key ->
+            reverifyTasks.remove(key)?.let { mainHandler.removeCallbacks(it) }
+            notificationRemovalTasks.remove(key)?.let { mainHandler.removeCallbacks(it) }
+        }
+        ongoingSbn?.key?.let { key ->
+            reverifyTasks.remove(key)?.let { mainHandler.removeCallbacks(it) }
+            notificationRemovalTasks.remove(key)?.let { mainHandler.removeCallbacks(it) }
+        }
+
         stopRingOverlayWatchdog()
 
-        // 幂等合并：优先复用栈内已有的同通知/同包通话中会话身份，保持 sessionId 与锚点 notificationKey 不变，
-        // 避免 CapsuleView 误判为新会话触发重排/免疫期重置/流光闪烁，也避免旧 key 的移除事件误伤新 key。
+        // 幂等合并：优先复用栈内已有的同通知/同包通话中会话身份，保持 sessionId 不变，
+        // 避免 CapsuleView 误判为新会话触发重排/免疫期重置/流光闪烁。
         val existingInCall = stack.findInCallByKeyOrPackage(
-            source.notificationKey,
-            source.packageName,
+            ongoingSbn?.key ?: source.notificationKey,
+            ongoingSbn?.packageName?.takeIf { it.isNotBlank() } ?: source.packageName,
             source.isCarrierCall || parser.isCarrierPackage(source.packageName)
         )
         val stableSessionId = existingInCall?.sessionId ?: source.sessionId
-        val stableNotificationKey = existingInCall?.notificationKey ?: source.notificationKey
 
         // 清理同 key 的响铃记录与可能被 Telecom 换 key 前的残留响铃副本
         source.notificationKey?.let { stack.removeByNotificationKey(it) }
         stack.removeById(source.sessionId)
         if (existingInCall != null) stack.removeById(existingInCall.sessionId)
 
-        val ongoingHangUp = ongoingSbn?.notification?.let { n ->
-            parser.resolveHangUpIntent(n, ongoingSbn.packageName)
+        val resolvedSbn = ongoingSbn ?: if (!source.isSimulated) findActiveOngoingSbn(source) else null
+        val resolvedNotif = resolvedSbn?.notification
+        val ongoingHangUp = resolvedNotif?.let { n ->
+            parser.resolveHangUpIntent(n, resolvedSbn.packageName)
+                ?: parser.resolveDeclineIntent(n, resolvedSbn.packageName)
         }
+        val (speakerPi, speakerIsOn) = resolvedNotif?.let { parser.resolveSpeakerIntent(it) } ?: Pair(null, null)
+        val (mutePi, muteIsOn) = resolvedNotif?.let { parser.resolveMuteIntent(it) } ?: Pair(null, null)
+
         val activeSide = if (overlayController.isShowing()) overlayController.currentSide() else source.side
         val inCallSession = source.copy(
             sessionId = stableSessionId,
-            notificationKey = stableNotificationKey,
+            notificationKey = resolvedSbn?.key ?: existingInCall?.notificationKey,
+            packageName = resolvedSbn?.packageName?.takeIf { it.isNotBlank() } ?: source.packageName,
             subtitle = if (!source.isSimulated && audioRouteHelper.hasBluetoothCallDevice()) "蓝牙通话中" else "通话中",
             isSecondaryInCall = true,
             side = activeSide,
             acceptActionIntent = null,
             declineActionIntent = ongoingHangUp ?: existingInCall?.declineActionIntent ?: source.declineActionIntent,
-            collapsedBySwipe = false
+            collapsedBySwipe = false,
+            speakerActionIntent = speakerPi ?: existingInCall?.speakerActionIntent,
+            muteActionIntent = mutePi ?: existingInCall?.muteActionIntent,
+            speakerActionIsOn = speakerIsOn ?: existingInCall?.speakerActionIsOn,
+            muteActionIsOn = muteIsOn ?: existingInCall?.muteActionIsOn
         )
         stack.upsert(inCallSession, preserveCollapsed = false)
 
         // 首次进入三键态时读取系统免提/静音状态；已在三键态时不重复覆盖用户刚切换的状态
         if (existingInCall == null || !source.isSecondaryInCall) {
-            secondaryTogglePreviewState = if (source.isSimulated) false else audioRouteHelper.isSpeakerOn()
-            secondaryMutePreviewState = if (source.isSimulated) false else audioRouteHelper.isMicrophoneMuted()
+            secondaryTogglePreviewState = if (source.isSimulated) false else (speakerIsOn ?: audioRouteHelper.isSpeakerOn())
+            secondaryMutePreviewState = if (source.isSimulated) false else (muteIsOn ?: audioRouteHelper.isMicrophoneMuted())
+        } else {
+            if (speakerIsOn != null) secondaryTogglePreviewState = speakerIsOn
+            if (muteIsOn != null) secondaryMutePreviewState = muteIsOn
         }
         if (overlayController.isShowing()) {
             overlayController.updateSessionContent(inCallSession)
@@ -1657,13 +1887,14 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             return
         }
 
-        val target = !audioRouteHelper.isSpeakerOn()
-        val ok = actionExecutor.setSpeakerOn(target)
+        val enriched = enrichInCallActionIntents(session)
+        val currentlyOn = enriched.speakerActionIsOn ?: secondaryTogglePreviewState
+        val target = !currentlyOn
+        val ok = actionExecutor.executeSpeakerToggle(enriched, target)
         if (ok) {
             secondaryTogglePreviewState = target
             refreshSecondaryButtonVisual()
         }
-        HapticUtil.touchTick(appContext)
         OverlayEventBus.post(if (ok) "扬声器已${if (target) "开启（免提）" else "关闭（听筒）"}" else "扬声器切换失败")
     }
 
@@ -1750,7 +1981,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
     // ==================== 电话状态与贴耳拿离 ====================
 
-    private fun handlePhoneStateChanged(state: Int) {
+    private fun handlePhoneStateChanged(state: Int, phoneNumber: String? = null) {
         phoneState = state
         when (state) {
             TelephonyManager.CALL_STATE_IDLE -> {
@@ -1773,6 +2004,10 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                     } else {
                         ongoingCallNotifMap.clear()
                     }
+                }
+                val provisionalRemoved = stack.removeById(PROVISIONAL_CARRIER_SESSION_ID)
+                if (provisionalRemoved != null && overlayController.displayedSessionId() == provisionalRemoved.sessionId) {
+                    advanceOrDismissAfterSessionEnd("来电已结束，侧边面板已同步销毁")
                 }
                 stack.activeSessions().filter { !it.isSimulated && !it.isSecondaryInCall }.forEach { sess ->
                     sess.notificationKey?.let { scheduleReverify(it, 300L, "idle") }
@@ -1806,7 +2041,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                 }
                 for (sess in ringingCarriers) {
                     val ongoingSbn = activeNotifs.firstOrNull {
-                        (sess.notificationKey != null && it.key == sess.notificationKey) ||
+                        (sess.notificationKey != null && it.key == sess.notificationKey && parser.isInCallLike(it)) ||
                             (parser.isCarrierPackage(it.packageName) && parser.isInCallLike(it))
                     }
                     // 接听后立即从接听键切换为免提/静音/挂断三键，避免残留接听按钮
@@ -1821,6 +2056,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                 offhookVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
                 offhookVerifyRunnable = null
                 startProximityIfNeeded()
+                onCarrierIncomingHint(phoneNumber)
                 startRingOverlayWatchdog()
                 val next = stack.nextDisplaySession()
                 if (next != null && !overlayController.isShowing()) {
@@ -1867,6 +2103,8 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             overlayController.currentDisplayedSession()?.isSecondaryInCall == false
         if (isInActiveCall() && screenInteractive && !showingRinging) {
             ensureForegroundKeepAliveService()
+            // 先启动 IMU 采样再评估初始侧，避免冷启动时 sampler 为 null
+            startImuAndFusionLoop()
             val side = initialSensorSuggestedSide()
             val ongoingKeys = synchronized(ongoingCallNotifMap) {
                 ongoingCallNotifMap.entries.sortedByDescending { it.value }.map { it.key }
@@ -1877,9 +2115,12 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             val ongoingSbn = ongoingKeys.firstNotNullOfOrNull { k ->
                 activeNotifs.firstOrNull { it.key == k }
             } ?: activeNotifs.firstOrNull { parser.isInCallLike(it) }
-            val ongoingDeclinePi = ongoingSbn?.notification?.let { n ->
+            val ongoingNotif = ongoingSbn?.notification
+            val ongoingDeclinePi = ongoingNotif?.let { n ->
                 parser.resolveDeclineIntent(n, ongoingSbn.packageName)
             }
+            val (speakerPi, speakerIsOn) = ongoingNotif?.let { parser.resolveSpeakerIntent(it) } ?: Pair(null, null)
+            val (mutePi, muteIsOn) = ongoingNotif?.let { parser.resolveMuteIntent(it) } ?: Pair(null, null)
             val isCarrier = phoneState == TelephonyManager.CALL_STATE_OFFHOOK ||
                 (ongoingSbn != null && parser.isCarrierPackage(ongoingSbn.packageName))
             val s = CapsuleSession(
@@ -1893,16 +2134,19 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                 isSimulated = false,
                 side = side,
                 declineActionIntent = ongoingDeclinePi,
-                isCarrierCall = isCarrier
+                isCarrierCall = isCarrier,
+                speakerActionIntent = speakerPi,
+                muteActionIntent = mutePi,
+                speakerActionIsOn = speakerIsOn,
+                muteActionIsOn = muteIsOn
             )
             stack.upsert(s)
             fusionEngine.updateTuning(currentImuTuning())
             fusionEngine.beginNewSession(side, 0f, android.os.SystemClock.elapsedRealtime())
             overlayController.showSession(s, prefs.hotYRatio(side), "二次面板热区")
-            secondaryTogglePreviewState = audioRouteHelper.isSpeakerOn()
-            secondaryMutePreviewState = audioRouteHelper.isMicrophoneMuted()
+            secondaryTogglePreviewState = speakerIsOn ?: audioRouteHelper.isSpeakerOn()
+            secondaryMutePreviewState = muteIsOn ?: audioRouteHelper.isMicrophoneMuted()
             overlayController.setInCallToggleStates(secondaryTogglePreviewState, secondaryMutePreviewState)
-            startImuAndFusionLoop()
             OverlayEventBus.post("贴耳后拿离且屏幕点亮：已拉起通话中二次面板")
         }
     }
@@ -1965,6 +2209,13 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         overlayController.refreshVisualOptions()
         fusionEngine.updateTuning(currentImuTuning())
         syncTelemetryWindowVisibility()
+        if (initialized) {
+            if (hasActiveSensorDemand()) {
+                startImuAndFusionLoop()
+            } else {
+                checkIdleTeardown(forceStopIfNoDemand = true)
+            }
+        }
     }
 
     fun saveCalibratedPostureAnchors(leftRollRad: Float, rightRollRad: Float) {
@@ -2093,15 +2344,22 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         checkIdleTeardown(forceStopIfNoDemand = true)
     }
 
+    private fun hasImmediateSensorDemand(nowMs: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
+        return overlayController.isShowing() ||
+            nowMs < manualLearnUntilMs ||
+            stack.activeSessions().any { !it.collapsedBySwipe }
+    }
+
+    private fun hasActiveSensorDemand(nowMs: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
+        if (hasImmediateSensorDemand(nowMs)) return true
+        if (!isScreenInteractive()) return false
+        return labStreaming || foregroundPreviewActive || prefs.alwaysOnSensorEnabled
+    }
+
     private fun checkIdleTeardown(forceStopIfNoDemand: Boolean = false) {
-        if (!isScreenInteractive() && foregroundPreviewActive && !overlayController.isShowing() && !labStreaming) {
+        if (!hasActiveSensorDemand()) {
             stopImuSamplerNow()
-            return
         }
-        val nowMs = android.os.SystemClock.elapsedRealtime()
-        val demand = overlayController.isShowing() || labStreaming || foregroundPreviewActive ||
-            nowMs < manualLearnUntilMs || stack.activeSessions().any { !it.collapsedBySwipe }
-        if (!demand) stopImuSamplerNow()
         stopProximityIfIdle()
     }
 
@@ -2168,6 +2426,10 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                 // 传感器停滞/未启动时弃权（v9）：旧姿势不能继续参与门控与左右判定，
                 // 否则来电中途换手时融合拿着几秒前的 roll 永远不切。此时只靠触控。
                 val imuFresh = rawImuEst0.sensorAgeMs <= 600L
+                if (!imuFresh && screenOn && nowMs - lastImuReregisterMs >= 3000L) {
+                    lastImuReregisterMs = nowMs
+                    imuSampler?.reRegisterIfNoEvents(1500L)
+                }
                 val rawImuEst = if (imuFresh) rawImuEst0 else rawImuEst0.copy(gyroMag = 0f, linMag = 0f, imuConf = 0f)
                 val landscape = appContext.resources.configuration.orientation ==
                     android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -2355,10 +2617,10 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
                     )
                 }
 
-                val hasDemand = overlayController.isShowing() || labStreaming || foregroundPreviewActive ||
-                    nowMs < manualLearnUntilMs || stack.activeSessions().any { !it.collapsedBySwipe }
-                if (!hasDemand) break
-                delay(20L)
+                if (!hasActiveSensorDemand(nowMs)) break
+                val alwaysOnOnly = !hasImmediateSensorDemand(nowMs) &&
+                    !labStreaming && !foregroundPreviewActive && prefs.alwaysOnSensorEnabled
+                delay(if (alwaysOnOnly) 50L else 20L)
             }
             stopImuSamplerNow()
         }
@@ -2459,6 +2721,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     fun onOverlayServiceStarted(service: CallOverlayService) {
         mainHandler.post {
             if (!initialized) return@post
+            if (hasActiveSensorDemand()) {
+                startImuAndFusionLoop()
+            }
             val sampler = imuSampler
             if (sampler != null && sampler.isRunning()) {
                 val age = sampler.currentEstimate().sensorAgeMs

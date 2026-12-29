@@ -16,7 +16,8 @@ import kotlin.math.sqrt
  * 3. 采满后输出 3 组真实子段均值作为该手的专属模板样本（抗单点噪声，贴合 kNN 多模板）。
  */
 class GripPoseCapture(
-    private val targetStableSec: Float = 1.8f
+    private val targetStableSec: Float = 1.8f,
+    private val allowLying: Boolean = false
 ) {
     enum class State { NEED_HOLD, CAPTURING, DONE }
 
@@ -99,13 +100,18 @@ class GripPoseCapture(
         // 逼用户刻意后仰摆姿势，模板与日常来电握姿系统性不一致。现只排除屏幕明显朝下、
         // 平放桌面和近乎横放，日常竖握/微后仰都可采。
         val tiltDeg = Math.toDegrees(acos(abs(ny).toDouble().coerceIn(0.0, 1.0))).toFloat()
-        val positionOk = nz > -0.15f && nz < 0.94f && tiltDeg <= 72f
+        val positionOk = if (allowLying) {
+            nz > -0.88f && nz < 0.94f && tiltDeg <= 84f
+        } else {
+            nz > -0.15f && nz < 0.94f && tiltDeg <= 72f
+        }
 
         if (!positionOk) {
             // 离开手持位置时不采样本；若尚未开始正式稳定采样，回到等待握持提示
             if (stableSec <= 0f) {
                 state = State.NEED_HOLD
-                hintCode = if (nz > -0.15f) HintCode.NEED_PICK_UP else HintCode.POSITION_FLAT_OR_DOWN
+                val minNz = if (allowLying) -0.88f else -0.15f
+                hintCode = if (nz > minNz) HintCode.NEED_PICK_UP else HintCode.POSITION_FLAT_OR_DOWN
             } else {
                 hintCode = HintCode.POSITION_FLAT_OR_DOWN
             }

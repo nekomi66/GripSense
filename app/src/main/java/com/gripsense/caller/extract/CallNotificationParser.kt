@@ -61,21 +61,40 @@ class CallNotificationParser(private val context: Context) {
             hint.contains("通话时长") || hint.contains("on a call", ignoreCase = true)
     }
 
+    fun isOngoingIndicators(n: Notification): Boolean {
+        if (isOngoingText(n)) return true
+        if (n.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true) return true
+        if (Build.VERSION.SDK_INT >= 31 &&
+            callStyleExtraIntent(n, Notification.EXTRA_HANG_UP_INTENT) != null &&
+            callStyleExtraIntent(n, Notification.EXTRA_ANSWER_INTENT) == null
+        ) return true
+        if (resolveSpeakerAction(n) != null || findMuteAction(n) != null) return true
+        return false
+    }
+
     private fun isDialingOrOutgoingText(hint: String): Boolean {
         return hint.contains("正在拨打") || hint.contains("呼叫中") ||
             hint.contains("dialing", ignoreCase = true) ||
             hint.contains("calling", ignoreCase = true)
     }
 
+    private fun isSpeakerOrMuteAction(action: Notification.Action): Boolean {
+        return actionTitleMatches(action.title, SPEAKER_KEYWORDS) ||
+            actionTitleMatches(action.title, MUTE_KEYWORDS)
+    }
+
     /**
      * 无文字纯图标 Action 的位置兜底：
-     * - 不再因 FLAG_ONGOING_EVENT 拒绝（真实来电横幅普遍带该标志），改为以非“通话中”文案兜底；
+     * - 不再因 FLAG_ONGOING_EVENT 拒绝（真实来电横幅普遍带该标志），改为以非“通话中”特征兜底；
+     * - 遇到通话中特征（chronometer/HANG_UP_INTENT/免提/静音按钮）一律拒绝，绝不把 [免提, 静音, 挂断] 误判为来电响铃；
      * - API 31+ CallStyle 按钮顺序为 [拒接, 接听]，不假设 index 0 为接听。
      */
     private fun fallbackCarrierAcceptAction(n: Notification, pkg: String): Notification.Action? {
         val actions = n.actions ?: return null
         if (actions.size < 2) return null
-        if (isOngoingText(n)) return null
+        if (isOngoingIndicators(n)) return null
+        if (Build.VERSION.SDK_INT >= 31 && callStyleExtraIntent(n, Notification.EXTRA_HANG_UP_INTENT) != null) return null
+        if (resolveSpeakerAction(n) != null || findMuteAction(n) != null) return null
         val hint = "${extractExtraText(n, Notification.EXTRA_TITLE)} ${extractExtraText(n, Notification.EXTRA_TEXT)}"
         val titles = actions.mapNotNull { it.title?.toString() }
         if (CallActionClassifier.shouldSuppressFallbackAccept(
@@ -98,12 +117,20 @@ class CallNotificationParser(private val context: Context) {
 
     private fun fallbackCarrierDeclineAction(n: Notification, pkg: String, resolvedAccept: Notification.Action?): Notification.Action? {
         val actions = n.actions ?: return null
-        if (actions.size < 2) return null
         if (!isCarrierPackage(pkg) && n.category != Notification.CATEGORY_CALL && n.fullScreenIntent == null) return null
+        val candidates = actions.filter {
+            it.actionIntent != null && it != resolvedAccept && !isSpeakerOrMuteAction(it)
+        }
+        if (candidates.isEmpty()) return null
+        if (actions.size == 1) {
+            val ongoingCall = isOngoingIndicators(n) ||
+                (n.category == Notification.CATEGORY_CALL && (n.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+            return if (ongoingCall) candidates.firstOrNull() else null
+        }
         return if (isCallStyleNotification(n)) {
-            actions.firstOrNull { it.actionIntent != null && it != resolvedAccept }
+            candidates.firstOrNull()
         } else {
-            actions.lastOrNull { it.actionIntent != null && it != resolvedAccept }
+            candidates.lastOrNull()
         }
     }
 
@@ -155,6 +182,36 @@ class CallNotificationParser(private val context: Context) {
         return n.actions?.firstOrNull { CallActionClassifier.hasHangUpKeyword(it.title) }
     }
 
+    fun resolveSpeakerAction(n: Notification): Notification.Action? {
+        return n.actions?.firstOrNull { it.actionIntent != null && actionTitleMatches(it.title, SPEAKER_KEYWORDS) }
+    }
+
+    fun findMuteAction(n: Notification): Notification.Action? {
+        return n.actions?.firstOrNull { it.actionIntent != null && actionTitleMatches(it.title, MUTE_KEYWORDS) }
+    }
+
+    fun resolveSpeakerIntent(n: Notification): Pair<PendingIntent?, Boolean?> {
+        val action = resolveSpeakerAction(n) ?: return Pair(null, null)
+        val t = action.title?.toString()?.trim()?.lowercase().orEmpty()
+        val isOn: Boolean? = when {
+            t.contains("关闭") || t.contains("听筒") || t.contains("off") -> true
+            t.contains("开启") || t.contains("免提") || t.contains("on") -> false
+            else -> null
+        }
+        return Pair(action.actionIntent, isOn)
+    }
+
+    fun resolveMuteIntent(n: Notification): Pair<PendingIntent?, Boolean?> {
+        val action = findMuteAction(n) ?: return Pair(null, null)
+        val t = action.title?.toString()?.trim()?.lowercase().orEmpty()
+        val isOn: Boolean? = when {
+            t.contains("取消静音") || t.contains("unmute") -> true
+            t.contains("静音") || t.contains("mute") -> false
+            else -> null
+        }
+        return Pair(action.actionIntent, isOn)
+    }
+
     companion object {
         private val VOIP_PACKAGE_LABELS = mapOf(
             "com.tencent.mm" to "微信",
@@ -179,10 +236,13 @@ class CallNotificationParser(private val context: Context) {
             "hang up", "hangup", "end call", "end_call"
         )
         private val ACCEPT_KEYWORDS = listOf("接听", "接受", "应答", "accept", "answer")
+        private val SPEAKER_KEYWORDS = listOf("免提", "扬声器", "扩音", "speaker", "speakerphone")
+        private val MUTE_KEYWORDS = listOf("静音", "取消静音", "麦克风", "闭麦", "mute", "unmute")
         private val MISSED_CALL_KEYWORDS = listOf("未接", "missed call", "语音信箱", "voicemail", "回拨", "call back")
     }
 
-    private val iconCache = ConcurrentHashMap<String, Bitmap>()
+    private val iconCache = android.util.LruCache<String, Bitmap>(32)
+    private val missingIconPackages = ConcurrentHashMap.newKeySet<String>()
     private val phoneRegex = Regex("""(\+?\d[\d\s\-]{5,20}\d)""")
 
     fun isCarrierPackage(pkg: String): Boolean {
@@ -251,10 +311,11 @@ class CallNotificationParser(private val context: Context) {
         val title = extractExtraText(n, Notification.EXTRA_TITLE)
         val text = extractExtraText(n, Notification.EXTRA_TEXT)
         val hint = "$title $text"
-        val ongoingText = isOngoingText(n)
+        val ongoingIndicators = isOngoingIndicators(n)
         return (n.category == Notification.CATEGORY_CALL && n.flags and Notification.FLAG_ONGOING_EVENT != 0 &&
             decline && !hint.contains("邀请") && !hint.contains("来电")) ||
-            (isVoipPackage(pkg) && decline && ongoingText)
+            ((isVoipPackage(pkg) || isCarrierPackage(pkg) || n.category == Notification.CATEGORY_CALL) &&
+                decline && ongoingIndicators && !hint.contains("邀请") && !hint.contains("来电"))
     }
 
     fun isStrictInCallNotification(sbn: StatusBarNotification): Boolean {
@@ -392,13 +453,16 @@ class CallNotificationParser(private val context: Context) {
     }
 
     fun loadSourceAppIcon(pkg: String): Bitmap? {
-        iconCache[pkg]?.let { return it }
+        if (pkg.isBlank()) return null
+        iconCache.get(pkg)?.let { return it }
+        if (missingIconPackages.contains(pkg)) return null
         return try {
             val d = context.packageManager.getApplicationIcon(pkg)
             val bmp = BitmapCircleUtil.drawableToBitmap(d, ScreenMetricsUtil.dp(context, 12f))
-            iconCache[pkg] = bmp
+            iconCache.put(pkg, bmp)
             bmp
         } catch (_: Throwable) {
+            missingIconPackages.add(pkg)
             null
         }
     }

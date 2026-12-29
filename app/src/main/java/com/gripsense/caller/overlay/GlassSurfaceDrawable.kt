@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -13,8 +15,11 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.os.Build
+import androidx.core.graphics.ColorUtils
 import com.gripsense.caller.statemachine.HandSide
 import java.util.Random
+import kotlin.math.roundToInt
 
 enum class CapsuleMaterialMode(val label: String) {
     SYSTEM_BLUR("原生毛玻璃"),
@@ -34,18 +39,38 @@ enum class CapsuleMaterialMode(val label: String) {
  * 三种可自由切换的视觉模式：
  * - SYSTEM_BLUR：Android 12+ 叠加真窗口背景模糊 + 通透色层；低版本（如 P40 Pro API 29）自动精绘磨砂质感；
  * - FROSTED：经典磨砂毛玻璃（高雾感噪点、柔和顶光、细腻渐变外沿）；
- * - LIQUID：液态玻璃（更低不透明度折射底 + 青蓝/暖紫环境色散光晕 + 双层棱线厚度高光 + 斜向流动彩光带）。
+ * - LIQUID：液态玻璃（更低不透明度折射底 + 环境色散光晕 + 双层棱线厚度高光 + 斜向流动彩光带）。
  *
  * 功耗纪律：phase（流光相位）只在入场或触摸瞬间由短时 ValueAnimator 驱动更新；
  * 静止时维持固定漂亮角度，绝不 60fps 空转刷新耗电。
  */
 class GlassSurfaceDrawable(
-    private val mode: CapsuleMaterialMode,
-    private val dark: Boolean,
-    private val side: HandSide,
-    private val blurActive: Boolean,
+    appearance: CapsuleAppearance,
+    dark: Boolean,
+    side: HandSide,
     private val density: Float
 ) : Drawable() {
+
+    constructor(
+        mode: CapsuleMaterialMode,
+        dark: Boolean,
+        side: HandSide,
+        blurActive: Boolean,
+        density: Float
+    ) : this(
+        appearance = CapsuleAppearance(
+            materialMode = mode,
+            blurActive = blurActive
+        ),
+        dark = dark,
+        side = side,
+        density = density
+    )
+
+    private var appearance: CapsuleAppearance = appearance
+    private var dark: Boolean = dark
+    private var side: HandSide = side
+    private var palette: CapsuleSkinPalette = appearance.resolvePalette(dark)
 
     @Volatile
     var phase: Float = 0.28f
@@ -56,6 +81,8 @@ class GlassSurfaceDrawable(
             }
         }
 
+    private var drawableAlpha: Int = 255
+
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokeOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -64,7 +91,6 @@ class GlassSurfaceDrawable(
     private val strokeInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = maxOf(1f, density * 0.38f)
-        color = if (dark) Color.argb(30, 255, 255, 255) else Color.argb(110, 255, 255, 255)
     }
     private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -79,12 +105,7 @@ class GlassSurfaceDrawable(
         private val SHIMMER_COS = kotlin.math.cos(Math.toRadians(32.0)).toFloat()
         private val SHIMMER_SIN = kotlin.math.sin(Math.toRadians(32.0)).toFloat()
         private val SHIMMER_POSITIONS = floatArrayOf(0f, 0.42f, 0.5f, 0.58f, 1f)
-        private val OUTER_STROKE_COLORS = intArrayOf(
-            Color.parseColor("#66FFFFFF"),
-            Color.parseColor("#22FFFFFF"),
-            Color.parseColor("#10FFFFFF"),
-            Color.parseColor("#42FFFFFF")
-        )
+        private val OUTER_STROKE_ALPHAS = intArrayOf(0x66, 0x22, 0x10, 0x42)
         private val OUTER_STROKE_POSITIONS = floatArrayOf(0f, 0.3f, 0.72f, 1f)
 
         private val noiseBitmap: Bitmap by lazy {
@@ -106,30 +127,12 @@ class GlassSurfaceDrawable(
     }
 
     private val outerRadiusPx: Float = 6f * density
-    private val innerRadiusPx: Float = 30f * density
-    private val radii: FloatArray = buildRadii()
     private val innerStrokeInset: Float = density * 2.2f
-    private val innerRadii: FloatArray = FloatArray(8) { idx ->
-        (radii[idx] - innerStrokeInset).coerceAtLeast(2f)
-    }
+    private var radii: FloatArray = FloatArray(8)
+    private var innerRadii: FloatArray = FloatArray(8)
 
-    private val noiseAlpha: Int = when (mode) {
-        CapsuleMaterialMode.LIQUID -> if (dark) 12 else 9
-        CapsuleMaterialMode.FROSTED -> 22
-        CapsuleMaterialMode.SYSTEM_BLUR -> if (blurActive) 8 else 20
-    }
-
-    private val shimmerColors: IntArray = run {
-        val shimmerAlphaScale = if (mode == CapsuleMaterialMode.LIQUID) 1f else 0.45f
-        val peakAlpha = (if (dark) 64 else 95) * shimmerAlphaScale
-        intArrayOf(
-            Color.TRANSPARENT,
-            Color.argb((peakAlpha * 0.25f).toInt(), 224, 242, 254),
-            Color.argb(peakAlpha.toInt(), 255, 255, 255),
-            Color.argb((peakAlpha * 0.25f).toInt(), 241, 245, 249),
-            Color.TRANSPARENT
-        )
-    }
+    private var noiseAlpha: Int = 8
+    private var shimmerColors: IntArray = IntArray(5)
 
     private var cachedW: Float = -1f
     private var cachedH: Float = -1f
@@ -140,9 +143,78 @@ class GlassSurfaceDrawable(
     private var shimmerShader: Shader? = null
     private var cachedShimmerPhase: Float = Float.NaN
 
-    private fun buildRadii(): FloatArray {
-        val o = outerRadiusPx
-        val i = innerRadiusPx
+    init {
+        refreshStyleDerivedFields()
+    }
+
+    /**
+     * 复用同一个 GlassSurfaceDrawable 实例更新外观配置，保留当前 phase（不中断正在进行的流光动画）。
+     */
+    fun updateConfig(
+        appearance: CapsuleAppearance,
+        dark: Boolean,
+        side: HandSide
+    ) {
+        if (this.appearance == appearance && this.dark == dark && this.side == side) {
+            return
+        }
+        this.appearance = appearance
+        this.dark = dark
+        this.side = side
+        this.palette = appearance.resolvePalette(dark)
+        refreshStyleDerivedFields()
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w > 0f && h > 0f) {
+            rebuildCache(w, h)
+        } else {
+            cachedW = -1f
+            cachedH = -1f
+        }
+        invalidateSelf()
+    }
+
+    private fun refreshStyleDerivedFields() {
+        val mode = appearance.materialMode
+        val opacityScale = appearance.opacityScale
+        val rimScale = maxOf(0.45f, opacityScale)
+
+        val baseNoiseAlpha = when (mode) {
+            CapsuleMaterialMode.LIQUID -> if (dark) 12 else 9
+            CapsuleMaterialMode.FROSTED -> 22
+            CapsuleMaterialMode.SYSTEM_BLUR -> if (appearance.blurActive) 8 else 20
+        }
+        noiseAlpha = (baseNoiseAlpha * opacityScale).roundToInt().coerceIn(0, 255)
+
+        val shimmerAlphaScale = (if (mode == CapsuleMaterialMode.LIQUID) 1f else 0.45f) * opacityScale
+        val peakAlpha = (if (dark) 64 else 95) * shimmerAlphaScale
+        val tintRgb = palette.shimmerTintColor
+        val tintR = Color.red(tintRgb)
+        val tintG = Color.green(tintRgb)
+        val tintB = Color.blue(tintRgb)
+        shimmerColors = intArrayOf(
+            Color.TRANSPARENT,
+            Color.argb((peakAlpha * 0.25f).roundToInt().coerceIn(0, 255), tintR, tintG, tintB),
+            Color.argb(peakAlpha.roundToInt().coerceIn(0, 255), 255, 255, 255),
+            Color.argb((peakAlpha * 0.25f).roundToInt().coerceIn(0, 255), tintR, tintG, tintB),
+            Color.TRANSPARENT
+        )
+
+        strokeInnerPaint.color = scaleColorAlpha(palette.innerStrokeColor, rimScale)
+        strokeInnerPaint.alpha = (Color.alpha(strokeInnerPaint.color) * drawableAlpha / 255).coerceIn(0, 255)
+    }
+
+    private fun innerRadiusPxForHeight(h: Float): Float {
+        return when (appearance.formStyle) {
+            CapsuleFormStyle.HORIZONTAL_BAR -> minOf(28f * density, h / 2f)
+            CapsuleFormStyle.MINI_FLOATING -> minOf(24f * density, h / 2f)
+            else -> 30f * density
+        }
+    }
+
+    private fun buildRadii(h: Float): FloatArray {
+        val o = minOf(outerRadiusPx, h / 2f)
+        val i = innerRadiusPxForHeight(h)
         return if (side.isLeft) {
             floatArrayOf(o, o, i, i, i, i, o, o)
         } else {
@@ -161,6 +233,9 @@ class GlassSurfaceDrawable(
         cachedShimmerPhase = Float.NaN
         shimmerShader = null
         if (w <= 0f || h <= 0f) {
+            path.reset()
+            strokePath.reset()
+            innerStrokePath.reset()
             baseShader = null
             glowShader = null
             topSpecShader = null
@@ -168,66 +243,51 @@ class GlassSurfaceDrawable(
             return
         }
 
+        radii = buildRadii(h)
+        innerRadii = FloatArray(8) { idx ->
+            (radii[idx] - innerStrokeInset).coerceAtLeast(2f)
+        }
+
         rect.set(0f, 0f, w, h)
         path.reset()
         path.addRoundRect(rect, radii, Path.Direction.CW)
 
-        val baseColors: IntArray = when (mode) {
-            CapsuleMaterialMode.SYSTEM_BLUR -> {
-                if (blurActive) {
-                    if (dark) intArrayOf(Color.parseColor("#A81B1E26"), Color.parseColor("#9E242833"))
-                    else intArrayOf(Color.parseColor("#B8F5F8FD"), Color.parseColor("#A8ECF2FA"))
-                } else {
-                    // API 29（如鸿蒙 4.2）降级磨砂：更高雾度与上下渐变层次
-                    if (dark) intArrayOf(Color.parseColor("#D61A1D24"), Color.parseColor("#C52A303C"), Color.parseColor("#D11D2028"))
-                    else intArrayOf(Color.parseColor("#E5F9FBFE"), Color.parseColor("#D4EEF4FB"), Color.parseColor("#E0F6F9FD"))
-                }
-            }
+        val opacityScale = appearance.opacityScale
+        val rimScale = maxOf(0.45f, opacityScale)
 
-            CapsuleMaterialMode.FROSTED -> {
-                if (dark) {
-                    intArrayOf(Color.parseColor("#E21D212B"), Color.parseColor("#CF2C3342"), Color.parseColor("#DE1B1F28"))
-                } else {
-                    intArrayOf(Color.parseColor("#ECFFFFFF"), Color.parseColor("#DEEAF2F9"), Color.parseColor("#E8F5F9FD"))
-                }
-            }
-
-            CapsuleMaterialMode.LIQUID -> {
-                if (dark) {
-                    intArrayOf(Color.parseColor("#A61C1C1E"), Color.parseColor("#7A2C2C2E"), Color.parseColor("#A61C1C1E"))
-                } else {
-                    intArrayOf(Color.parseColor("#B8FFFFFF"), Color.parseColor("#9ADFF1FF"), Color.parseColor("#B3EEF7FF"))
-                }
-            }
+        val scaledBaseColors = IntArray(palette.baseColors.size) { idx ->
+            scaleColorAlpha(palette.baseColors[idx], opacityScale)
         }
-        val basePositions = if (baseColors.size == 2) floatArrayOf(0f, 1f) else floatArrayOf(0f, 0.55f, 1f)
-        baseShader = LinearGradient(0f, 0f, w, h, baseColors, basePositions, Shader.TileMode.CLAMP)
+        val basePositions = if (scaledBaseColors.size == 2) floatArrayOf(0f, 1f) else floatArrayOf(0f, 0.55f, 1f)
+        baseShader = LinearGradient(0f, 0f, w, h, scaledBaseColors, basePositions, Shader.TileMode.CLAMP)
 
         val glowCenterX = if (side.isLeft) w * 0.82f else w * 0.18f
-        val glowColor = when (mode) {
-            CapsuleMaterialMode.LIQUID -> if (dark) Color.argb(48, 56, 189, 248) else Color.argb(56, 125, 211, 252)
-            CapsuleMaterialMode.FROSTED -> if (dark) Color.argb(24, 94, 234, 212) else Color.argb(28, 186, 230, 253)
-            CapsuleMaterialMode.SYSTEM_BLUR -> Color.TRANSPARENT
-        }
-        glowShader = if (glowColor != Color.TRANSPARENT) {
+        val scaledGlowColor = scaleColorAlpha(palette.glowColor, opacityScale)
+        glowShader = if (scaledGlowColor != Color.TRANSPARENT) {
             RadialGradient(
                 glowCenterX, h * 0.85f, maxOf(1f, w * 0.9f),
-                glowColor, Color.TRANSPARENT, Shader.TileMode.CLAMP
+                scaledGlowColor, Color.TRANSPARENT, Shader.TileMode.CLAMP
             )
         } else {
             null
         }
 
+        val topSpecBase = if (dark) Color.parseColor("#30FFFFFF") else Color.parseColor("#B0FFFFFF")
         topSpecShader = LinearGradient(
             0f, 0f, 0f, h * 0.38f,
-            if (dark) Color.parseColor("#30FFFFFF") else Color.parseColor("#B0FFFFFF"),
+            scaleColorAlpha(topSpecBase, opacityScale),
             Color.TRANSPARENT,
             Shader.TileMode.CLAMP
         )
 
+        val rimRgb = ColorUtils.setAlphaComponent(palette.outerStrokeColor, 255)
+        val outerStrokeColors = IntArray(OUTER_STROKE_ALPHAS.size) { idx ->
+            val a = (OUTER_STROKE_ALPHAS[idx] * rimScale).roundToInt().coerceIn(0, 255)
+            ColorUtils.setAlphaComponent(rimRgb, a)
+        }
         outerStrokeShader = LinearGradient(
             0f, 0f, w, h,
-            OUTER_STROKE_COLORS,
+            outerStrokeColors,
             OUTER_STROKE_POSITIONS,
             Shader.TileMode.CLAMP
         )
@@ -237,7 +297,7 @@ class GlassSurfaceDrawable(
         strokePath.reset()
         strokePath.addRoundRect(innerRect, radii, Path.Direction.CW)
 
-        if (mode == CapsuleMaterialMode.LIQUID) {
+        if (appearance.materialMode == CapsuleMaterialMode.LIQUID) {
             innerStrokeRect.set(innerStrokeInset, innerStrokeInset, w - innerStrokeInset, h - innerStrokeInset)
             innerStrokePath.reset()
             innerStrokePath.addRoundRect(innerStrokeRect, innerRadii, Path.Direction.CW)
@@ -283,20 +343,21 @@ class GlassSurfaceDrawable(
         canvas.drawRect(rect, fillPaint)
         fillPaint.shader = null
 
-        // 2. 液态/磨砂环境色散光晕（内侧下方的青蓝柔光团，模拟光线穿过玻璃色散）
+        // 2. 液态/磨砂环境色散光晕（内侧下方的柔光团，模拟光线穿过玻璃色散）
         val glow = glowShader
         if (glow != null) {
             overlayPaint.shader = glow
+            overlayPaint.alpha = drawableAlpha
             canvas.drawRect(rect, overlayPaint)
             overlayPaint.shader = null
         }
 
         // 3. 细腻磨砂噪点纹理（消除纯半透明塑料感，形成玻璃雾面颗粒）
         overlayPaint.shader = noiseShader
-        overlayPaint.alpha = noiseAlpha
+        overlayPaint.alpha = (noiseAlpha * drawableAlpha / 255).coerceIn(0, 255)
         canvas.drawRect(rect, overlayPaint)
         overlayPaint.shader = null
-        overlayPaint.alpha = 255
+        overlayPaint.alpha = drawableAlpha
 
         // 4. 顶部镜面聚光渐变（玻璃上沿反光）
         overlayPaint.shader = topSpecShader
@@ -316,17 +377,50 @@ class GlassSurfaceDrawable(
         strokeOuterPaint.shader = null
 
         // 7. 内层极细棱线（液态玻璃双层厚度）
-        if (mode == CapsuleMaterialMode.LIQUID) {
+        if (appearance.materialMode == CapsuleMaterialMode.LIQUID) {
             canvas.drawPath(innerStrokePath, strokeInnerPaint)
         }
     }
 
-    override fun setAlpha(alpha: Int) {
-        fillPaint.alpha = alpha
+    override fun getOutline(outline: Outline) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) {
+            outline.setEmpty()
+            return
+        }
+        if (w != cachedW || h != cachedH || path.isEmpty) {
+            rebuildCache(w, h)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            outline.setPath(path)
+        } else {
+            @Suppress("DEPRECATION")
+            outline.setConvexPath(path)
+        }
+        outline.alpha = maxOf(0.35f, appearance.opacityScale)
     }
 
-    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+    override fun setAlpha(alpha: Int) {
+        val clamped = alpha.coerceIn(0, 255)
+        if (drawableAlpha == clamped) return
+        drawableAlpha = clamped
+        fillPaint.alpha = clamped
+        overlayPaint.alpha = clamped
+        strokeOuterPaint.alpha = clamped
+        val rimScale = maxOf(0.45f, appearance.opacityScale)
+        val innerColor = scaleColorAlpha(palette.innerStrokeColor, rimScale)
+        strokeInnerPaint.color = innerColor
+        strokeInnerPaint.alpha = (Color.alpha(innerColor) * clamped / 255).coerceIn(0, 255)
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
         fillPaint.colorFilter = colorFilter
+        overlayPaint.colorFilter = colorFilter
+        strokeOuterPaint.colorFilter = colorFilter
+        strokeInnerPaint.colorFilter = colorFilter
+        invalidateSelf()
     }
 
     @Suppress("DEPRECATION")

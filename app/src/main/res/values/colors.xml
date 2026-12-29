@@ -3,14 +3,14 @@
     <!-- Clean light palette: quiet surfaces, one confident blue accent. -->
     <color name="bg_page">#F5F5F7</color>
     <color name="card_bg">#FFFFFF</color>
-    <color name="card_stroke">#00000000</color>
+    <color name="card_stroke">#0F000000</color>
     <color name="surface_container">#F2F2F7</color>
     <color name="surface_container_low">#FAFAFC</color>
     <color name="surface_container_high">#ECECF1</color>
     <color name="surface_container_highest">#E4E4EA</color>
 
     <color name="text_primary">#111114</color>
-    <color name="text_secondary">#8A8A90</color>
+    <color name="text_secondary">#63636A</color>
 
     <color name="apple_blue">#007AFF</color>
     <color name="apple_blue_container">#E6F1FF</color>

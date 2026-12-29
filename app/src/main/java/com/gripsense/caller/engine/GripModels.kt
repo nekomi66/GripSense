@@ -66,7 +66,8 @@ data class ImuTuning(
     val calibrationDone: Boolean = false,
     val hasGravityMidpoint: Boolean = false,
     val gravityMidpointRad: Float = 0f,
-    val gravityMidpointSign: Float = 1f
+    val gravityMidpointSign: Float = 1f,
+    val responseSensitivity: Int = 50
 )
 
 /**

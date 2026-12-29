@@ -1,9 +1,12 @@
 package com.gripsense.caller.engine
 
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * 换手运动段端点检测器（纯 Kotlin，不猜测左右极性，可单测）。
@@ -27,6 +30,9 @@ class HandoffEventDetector {
 
     private enum class State { STEADY, IN_MOTION, COOLDOWN }
 
+    @Volatile
+    private var sensitivity: Int = 50
+
     private var state: State = State.STEADY
     private var initialized: Boolean = false
     private var smoothRoll: Float = 0f
@@ -39,6 +45,10 @@ class HandoffEventDetector {
     private var lastMotionMs: Long = 0L
     private var peakMotion: Float = 0f
     private var cooldownUntilMs: Long = 0L
+
+    fun setSensitivity(sensitivity: Int) {
+        this.sensitivity = sensitivity.coerceIn(0, 100)
+    }
 
     fun reset() {
         state = State.STEADY
@@ -77,10 +87,13 @@ class HandoffEventDetector {
         smoothRoll += (rollFast - smoothRoll) * smoothAlpha
         val motionLevel = max(gyroMag, linMag * 0.45f)
         // 内置阈值来自全体 IMU 活动分位数而非带换手标签数据，偏高；轻柔换手常达不到（v9 封顶放宽）
+        val u = (sensitivity.coerceIn(0, 100) - 50) / 50f
+        val motionScale = (1f - 0.25f * u).coerceIn(0.75f, 1.30f)
+        val settleScale = (1f - 0.30f * u).coerceIn(0.70f, 1.35f)
         val th = BundledHandModelRegistry.imuThresholds
         val stillMax = min(th.motionStillMax, 0.70f)
-        val burstMin = min(th.motionBurstMin, 1.00f)
-        val peakMin = min(th.motionPeakMin, 1.10f)
+        val burstMin = min(th.motionBurstMin, 1.00f) * motionScale
+        val peakMin = min(th.motionPeakMin, 1.10f) * motionScale
 
         if (!allowHandoff) {
             if (disallowedSinceMs == 0L) disallowedSinceMs = nowMs
@@ -126,16 +139,20 @@ class HandoffEventDetector {
                     steadyRollEma = smoothRoll
                     return null
                 }
-                val endedBySettle = dur >= 120L && settledMs >= 140L
-                val endedByTimeout = dur >= 2200L && settledMs >= 80L
+                val requiredSettledMs = (140L * settleScale).toLong()
+                val timeoutSettledMs = (80L * settleScale).toLong()
+                val endedBySettle = dur >= 120L && settledMs >= requiredSettledMs
+                val endedByTimeout = dur >= 2200L && settledMs >= timeoutSettledMs
                 if (endedBySettle || endedByTimeout) {
                     val oldBase = steadyRollEma
                     val newRoll = smoothRoll
-                    val delta = newRoll - oldBase
+                    val rawDelta = newRoll - oldBase
+                    val delta = atan2(sin(rawDelta.toDouble()), cos(rawDelta.toDouble())).toFloat()
+                    val minDeltaRoll = 0.035f * settleScale
                     state = State.COOLDOWN
                     cooldownUntilMs = nowMs + 700L
                     steadyRollEma = newRoll
-                    if (peakMotion >= peakMin && abs(delta) >= 0.035f) {
+                    if (peakMotion >= peakMin && abs(delta) >= minDeltaRoll) {
                         return HandoffSignal(
                             oldRoll = oldBase,
                             newRoll = newRoll,

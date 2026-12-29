@@ -37,7 +37,11 @@ data class CapsuleSession(
     val declineActionIntent: PendingIntent? = null,
     val contentIntent: PendingIntent? = null,
     val isCarrierCall: Boolean = false,
-    val collapsedBySwipe: Boolean = false
+    val collapsedBySwipe: Boolean = false,
+    val speakerActionIntent: PendingIntent? = null,
+    val muteActionIntent: PendingIntent? = null,
+    val speakerActionIsOn: Boolean? = null,
+    val muteActionIsOn: Boolean? = null
 ) {
     fun displayTitle(redact: Boolean): String =
         if (redact && !isSimulated) PrivacyRedactor.maskTitle(title) else title

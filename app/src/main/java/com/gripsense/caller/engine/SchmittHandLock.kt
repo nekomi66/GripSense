@@ -60,7 +60,7 @@ class SchmittHandLock {
     /**
      * 外层确认已发起切换：提交 committedSide 并计入自动换边配额（冷启动首次免费归位不占配额）。
      */
-    fun commitSwitch(side: HandSide, nowMs: Long) {
+    fun commitSwitch(side: HandSide, nowMs: Long, cooldownMs: Long = 220L) {
         val changed = side != committedSide
         if (changed) {
             if (hasConfirmedInitialSide) {
@@ -76,7 +76,7 @@ class SchmittHandLock {
         candidateAccumMs = 0L
         blockedAccumMs = 0L
         initialConfirmAccumMs = 0L
-        cooldownUntilMs = nowMs + 220L
+        cooldownUntilMs = nowMs + cooldownMs
     }
 
     fun update(

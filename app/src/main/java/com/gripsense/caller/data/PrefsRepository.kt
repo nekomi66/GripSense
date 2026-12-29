@@ -95,6 +95,49 @@ class PrefsRepository(context: Context) {
                 .apply()
         }
 
+    var capsuleSkinPreset: com.gripsense.caller.overlay.CapsuleSkinPreset
+        get() = com.gripsense.caller.overlay.CapsuleSkinPreset.fromPref(
+            prefs.getString(KEY_CAPSULE_SKIN_PRESET, com.gripsense.caller.overlay.CapsuleSkinPreset.OBSIDIAN.name)
+        )
+        set(value) {
+            prefs.edit().putString(KEY_CAPSULE_SKIN_PRESET, value.name).apply()
+        }
+
+    var capsuleCustomTintColor: Int
+        get() = prefs.getInt(KEY_CAPSULE_CUSTOM_TINT, 0xFF38BDF8.toInt())
+        set(value) {
+            prefs.edit().putInt(KEY_CAPSULE_CUSTOM_TINT, value).apply()
+        }
+
+    var capsuleOpacityPercent: Int
+        get() = prefs.getInt(KEY_CAPSULE_OPACITY_PERCENT, 100).coerceIn(30, 100)
+        set(value) {
+            prefs.edit().putInt(KEY_CAPSULE_OPACITY_PERCENT, value.coerceIn(30, 100)).apply()
+        }
+
+    var responseSensitivity: Int
+        get() = prefs.getInt(KEY_RESPONSE_SENSITIVITY, 50).coerceIn(0, 100)
+        set(value) {
+            prefs.edit().putInt(KEY_RESPONSE_SENSITIVITY, value.coerceIn(0, 100)).apply()
+        }
+
+    var alwaysOnSensorEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ALWAYS_ON_SENSOR, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ALWAYS_ON_SENSOR, value).apply()
+        }
+
+    fun readCapsuleAppearance(blurActive: Boolean): com.gripsense.caller.overlay.CapsuleAppearance {
+        return com.gripsense.caller.overlay.CapsuleAppearance(
+            formStyle = capsuleFormStyle,
+            materialMode = com.gripsense.caller.overlay.CapsuleMaterialMode.fromName(materialModeName),
+            skinPreset = capsuleSkinPreset,
+            customTintColor = capsuleCustomTintColor,
+            opacityPercent = capsuleOpacityPercent,
+            blurActive = blurActive
+        )
+    }
+
     var privacyRedactEnabled: Boolean
         get() = prefs.getBoolean(KEY_PRIVACY_REDACT, true)
         set(value) {
@@ -366,6 +409,11 @@ class PrefsRepository(context: Context) {
         private const val KEY_FOLLOW_FINGER = "follow_finger_demo"
         private const val KEY_LAYOUT_B = "layout_mode_b"
         private const val KEY_CAPSULE_FORM_STYLE = "capsule_form_style"
+        private const val KEY_CAPSULE_SKIN_PRESET = "capsule_skin_preset"
+        private const val KEY_CAPSULE_CUSTOM_TINT = "capsule_custom_tint"
+        private const val KEY_CAPSULE_OPACITY_PERCENT = "capsule_opacity_percent"
+        private const val KEY_RESPONSE_SENSITIVITY = "response_sensitivity"
+        private const val KEY_ALWAYS_ON_SENSOR = "always_on_sensor_enabled"
         private const val KEY_PRIVACY_REDACT = "privacy_redact_enabled"
         private const val KEY_BT_MIC_MODE = "bt_mic_mute_mode"
         private const val KEY_TELEMETRY = "telemetry_enabled"

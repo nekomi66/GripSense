@@ -40,6 +40,10 @@ interface IGripUserService {
     /** 原始触控归一化坐标校正变换（由主进程配对标定器计算下发） */
     void setTouchTransform(boolean swapAxes, boolean invertX, boolean invertY, float scaleX, float offsetX, float scaleY, float offsetY) = 22;
 
+    /** 通过 Shell UID 控制免提扬声器与麦克风静音 */
+    boolean setSpeakerphoneOn(boolean on) = 23;
+    boolean setMicrophoneMute(boolean muted) = 24;
+
     /** Shizuku 标准 UserService 销毁事务码 */
     void destroy() = 16777114;
 }

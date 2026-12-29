@@ -67,6 +67,7 @@ class GripFusionEngine {
             tuning = newTuning
             effectiveImuSign = if (newTuning.imuPolaritySign < 0f) -1f else 1f
             effectiveGravitySign = if (newTuning.gravityPolaritySign < 0f) -1f else 1f
+            handoffDetector.setSensitivity(newTuning.responseSensitivity)
         }
     }
 
@@ -99,7 +100,10 @@ class GripFusionEngine {
 
     fun commitSwitch(side: HandSide, nowMs: Long) {
         synchronized(lock) {
-            schmitt.commitSwitch(side, nowMs)
+            val u = (tuning.responseSensitivity.coerceIn(0, 100) - 50) / 50f
+            val cooldownScale = if (u >= 0f) 1f - 0.36f * u else 1f - 0.72f * u
+            val cooldownMs = (220L * cooldownScale).toLong().coerceIn(120L, 420L)
+            schmitt.commitSwitch(side, nowMs, cooldownMs)
             pendingProposal = null
             proposalThreshold = 0f
         }
@@ -255,6 +259,26 @@ class GripFusionEngine {
                 else -> EvidenceTier.IMU_STATIC
             }
 
+            // 换手运动段停稳信号：只做「重新评估当前稳态握姿」的触发器，绝不盲目 opposite()，绝不写假模板标签！
+            var handoffFired = false
+            val allowHandoffNow = gate.allowImuSwitch && gate.status != GateStatus.KEYBOARD && !pressLocked
+            val handoffSig = handoffDetector.onFrame(nowElapsedMs, imu.rollFastRad, imu.gyroMag, imu.linMag, allowHandoffNow)
+            if (handoffSig != null) {
+                handoffFired = true
+                postMotionReevalUntilMs = nowElapsedMs + 1800L
+                lastHandoffMs = nowElapsedMs
+                // 旧方向分数同步衰减：否则停稳后还要先“爬出”旧手的高分，切换被拖慢数秒
+                smoothedS *= 0.35f
+                pendingProposal = null
+                proposalThreshold = 0f
+                schmitt.clearCandidate()
+            }
+
+            val u = (tuning.responseSensitivity.coerceIn(0, 100) - 50) / 50f
+            val thresholdScale = if (u >= 0f) 1f - 0.30f * u else 1f - 0.40f * u
+            val confirmScale = if (u >= 0f) 1f - 0.50f * u else 1f - 0.80f * u
+            val tauScale = if (u >= 0f) 1.0 - 0.45 * u else 1.0 - 0.85 * u
+
             val inPostMotionWindow = nowElapsedMs < postMotionReevalUntilMs
             if (wSum >= 0.03f && tier != EvidenceTier.FROZEN) {
                 val weightedAvg = ((touchDir * wTouch + imuDir * wImu + gravityDir * wGrav + postureDir * wPosture) / wSum).coerceIn(-1f, 1f)
@@ -267,7 +291,8 @@ class GripFusionEngine {
                     (weightedAvg * evidenceGain).coerceIn(-1f, 1f)
                 }
                 val baseTau = if (inInitialWindow) min(tier.smoothTauMs, 80.0) else tier.smoothTauMs
-                val tau = if (inPostMotionWindow && wPosture >= 0.18f) min(baseTau, 50.0) else baseTau
+                val postMotionTau = if (inPostMotionWindow && wPosture >= 0.18f) min(baseTau, 50.0) else baseTau
+                val tau = (postMotionTau * tauScale).coerceAtLeast(12.0)
                 val alpha = (1.0 - exp(-safeDt.toDouble() / tau)).toFloat()
                 smoothedS = (smoothedS + (targetS - smoothedS) * alpha).coerceIn(-1f, 1f)
             } else if (wSum < 0.03f) {
@@ -291,23 +316,19 @@ class GripFusionEngine {
                 else -> false
             }
 
-            // 换手运动段停稳信号：只做「重新评估当前稳态握姿」的触发器，绝不盲目 opposite()，绝不写假模板标签！
-            var handoffFired = false
-            val allowHandoffNow = gate.allowImuSwitch && gate.status != GateStatus.KEYBOARD && !pressLocked
-            val handoffSig = handoffDetector.onFrame(nowElapsedMs, imu.rollFastRad, imu.gyroMag, imu.linMag, allowHandoffNow)
-            if (handoffSig != null) {
-                handoffFired = true
-                postMotionReevalUntilMs = nowElapsedMs + 1800L
-                lastHandoffMs = nowElapsedMs
-                // 旧方向分数同步衰减：否则停稳后还要先“爬出”旧手的高分，切换被拖慢数秒
-                smoothedS *= 0.35f
-                pendingProposal = null
-                proposalThreshold = 0f
-                schmitt.clearCandidate()
-            }
-
             val postMotionPosture = inPostMotionWindow && tier == EvidenceTier.POSTURE
-            val effectiveThreshold = if (postMotionPosture) tier.threshold * 0.8f else tier.threshold
+            val baseThreshold = if (postMotionPosture) tier.threshold * 0.8f else tier.threshold
+            val effectiveThreshold = if (tier == EvidenceTier.FROZEN) {
+                baseThreshold
+            } else {
+                baseThreshold * thresholdScale
+            }
+            val baseConfirmMs = if (postMotionPosture) (tier.confirmMs * 0.7f).toLong() else tier.confirmMs
+            val effectiveConfirmMs = if (tier == EvidenceTier.FROZEN) {
+                baseConfirmMs
+            } else {
+                (baseConfirmMs * confirmScale).toLong().coerceAtLeast(40L)
+            }
             val schmittSuggestion = schmitt.update(
                 s = smoothedS,
                 nowMs = nowElapsedMs,
@@ -315,7 +336,7 @@ class GripFusionEngine {
                 allowSwitch = allowSwitch,
                 pressLocked = pressLocked,
                 baseThreshold = effectiveThreshold,
-                baseConfirmMs = if (postMotionPosture) (tier.confirmMs * 0.7f).toLong() else tier.confirmMs,
+                baseConfirmMs = effectiveConfirmMs,
                 inInitialWindow = inInitialWindow
             )
 

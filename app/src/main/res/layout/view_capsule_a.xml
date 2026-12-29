@@ -108,7 +108,7 @@
             android:background="@drawable/bg_btn_accept"
             android:contentDescription="主操作键"
             android:padding="13dp"
-            android:scaleType="center"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_call_24" />
 
         <Space
@@ -124,7 +124,7 @@
             android:background="@drawable/bg_btn_speaker_off"
             android:contentDescription="麦克风静音"
             android:padding="10dp"
-            android:scaleType="center"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_mic_off_24"
             android:visibility="gone" />
 
@@ -140,7 +140,7 @@
             android:background="@drawable/bg_btn_decline"
             android:contentDescription="挂断"
             android:padding="13dp"
-            android:scaleType="center"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_call_end_24" />
     </LinearLayout>
 

@@ -3,6 +3,7 @@ package com.gripsense.caller.permission
 import android.Manifest
 import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -10,6 +11,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.gripsense.caller.overlay.CapsuleMaterialMode
+import com.gripsense.caller.service.IncomingNotificationListenerService
 import com.gripsense.caller.shizuku.ShizukuManager
 import com.gripsense.caller.statemachine.CallRuntime
 import com.gripsense.caller.util.BlurSupport
@@ -29,9 +31,23 @@ object PermissionHealthChecker {
     )
 
     fun isNotificationListenerEnabled(context: Context): Boolean {
-        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-            ?: return false
-        return flat.split(':').any { it.substringBefore('/').trim() == context.packageName }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            try {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                if (nm != null) {
+                    val component = ComponentName(context, IncomingNotificationListenerService::class.java)
+                    return nm.isNotificationListenerAccessGranted(component)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return try {
+            val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+                ?: return false
+            flat.split(':').any { it.substringBefore('/').trim() == context.packageName }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun hasPerm(context: Context, p: String): Boolean =

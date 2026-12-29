@@ -16,11 +16,14 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -33,11 +36,12 @@ import com.gripsense.caller.statemachine.HandSide
 import com.gripsense.caller.util.ScreenMetricsUtil
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * 多形态侧边来电/通话中胶囊 View：
  * - 支持 5 种形态（CapsuleFormStyle）：经典双键 / 上下滑动 / 极窄气泡 / 横向药丸 / 极简微丸；
- * - 支持三档玻璃材质（原生毛玻璃 / 经典磨砂 / 液态玻璃）；
+ * - 支持三档玻璃材质（原生毛玻璃 / 经典磨砂 / 液态玻璃）与多皮肤配色 + 透明度调节；
  * - 来电态按所选形态展示接听/拒接；接通后（isSecondaryInCall == true）自动切换为「免提 + 静音 + 挂断」三键控制；
  * - 300ms 免疫期、按压 0.92 缩放、外滑静音收起、长按/拖拽高度微调、按压即锁。
  */
@@ -90,6 +94,7 @@ class CapsuleView(
     private var bubbleCollapseRunnable: Runnable? = null
 
     private var glassDrawable: GlassSurfaceDrawable? = null
+    private var currentAppearance: CapsuleAppearance = CapsuleAppearance()
     private var currentMode: CapsuleMaterialMode = CapsuleMaterialMode.SYSTEM_BLUR
     private var currentFormStyle: CapsuleFormStyle = CapsuleFormStyle.CLASSIC_BUTTONS
     private var darkTheme: Boolean = true
@@ -102,6 +107,8 @@ class CapsuleView(
     var shownAtElapsedMs: Long = SystemClock.elapsedRealtime()
     var immuneDurationMs: Long = 300L
     private var lastBoundSessionId: String? = null
+    private var bubbleDismissedForSessionId: String? = null
+    private var bubbleShownForSessionId: String? = null
 
     // 是否处于通话中三键态（免提 + 静音 + 挂断）
     private var inCallMode: Boolean = false
@@ -114,6 +121,7 @@ class CapsuleView(
     private var downRawY: Float = 0f
     private var lastRawY: Float = 0f
     private var swipeTrackActive: Boolean = false
+    private var swipeThumbDeclineVisual: Boolean = false
 
     private val longPressRunnable = Runnable {
         if (touchMode == TouchMode.NONE && !swipeTrackActive) {
@@ -184,19 +192,16 @@ class CapsuleView(
             override fun getOutline(view: View, outline: Outline) {
                 val w = body.width.coerceAtLeast(1)
                 val h = body.height.coerceAtLeast(1)
-                val r = ScreenMetricsUtil.dp(
-                    context,
-                    when (currentFormStyle) {
-                        CapsuleFormStyle.HORIZONTAL_BAR -> 28f
-                        CapsuleFormStyle.MINI_FLOATING -> 24f
-                        else -> 30f
-                    }
-                ).toFloat()
+                val r = when (currentFormStyle) {
+                    CapsuleFormStyle.HORIZONTAL_BAR -> minOf(ScreenMetricsUtil.dp(context, 28f).toFloat(), h / 2f)
+                    CapsuleFormStyle.MINI_FLOATING -> ScreenMetricsUtil.dp(context, 24f).toFloat()
+                    else -> ScreenMetricsUtil.dp(context, 30f).toFloat()
+                }
                 if (currentSide.isLeft) {
                     outline.setRoundRect(0, 0, w, h, r)
                 } else {
-                    val left = view.width - w
-                    outline.setRoundRect(left, 0, view.width, h, r)
+                    val left = (view.width - w).coerceAtLeast(0)
+                    outline.setRoundRect(left, 0, view.width.coerceAtLeast(1), h, r)
                 }
             }
         }
@@ -207,12 +212,22 @@ class CapsuleView(
         setupVerticalSwipeTrack()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        invalidateOutline()
+        body.invalidateOutline()
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (changed) {
+            invalidateOutline()
+            body.invalidateOutline()
+        }
+    }
+
     /**
-     * 绑定会话展示。
-     * @param redact 是否应用锁屏隐私脱敏
-     * @param useMicMuteButton 兼容保留参数；通话中三键均独立展示
-     * @param animateShimmer 是否触发一次液态流光动效
-     * @param formStyle 胶囊形态（默认经典双键或兼容 layoutModeB）
+     * 绑定会话展示（兼容旧签名）。
      */
     fun bind(
         session: CapsuleSession,
@@ -224,20 +239,64 @@ class CapsuleView(
         animateShimmer: Boolean,
         formStyle: CapsuleFormStyle = if (layoutModeB) CapsuleFormStyle.BUBBLE_SLIM else CapsuleFormStyle.CLASSIC_BUTTONS
     ) {
+        bind(
+            session = session,
+            redact = redact,
+            appearance = CapsuleAppearance(
+                formStyle = formStyle,
+                materialMode = mode,
+                blurActive = blurActive
+            ),
+            useMicMuteButton = useMicMuteButton,
+            animateShimmer = animateShimmer
+        )
+    }
+
+    /**
+     * 绑定会话展示。
+     * @param redact 是否应用锁屏隐私脱敏
+     * @param appearance 完整胶囊外观配置（形态、材质、皮肤、自定义色、透明度、模糊状态）
+     * @param useMicMuteButton 兼容保留参数；通话中三键均独立展示
+     * @param animateShimmer 是否触发一次液态流光动效
+     */
+    fun bind(
+        session: CapsuleSession,
+        redact: Boolean,
+        appearance: CapsuleAppearance,
+        useMicMuteButton: Boolean = false,
+        animateShimmer: Boolean = false
+    ) {
+        val formStyle = appearance.formStyle
+        val isNewSession = session.sessionId != lastBoundSessionId
+        val newInCall = session.isSecondaryInCall
+        val formStyleChanged = formStyle != currentFormStyle
+        val inCallChanged = newInCall != inCallMode
+
+        if (!isNewSession && isAttachedToWindow && (inCallChanged || formStyleChanged)) {
+            TransitionManager.beginDelayedTransition(
+                body,
+                AutoTransition().setDuration(170L)
+            )
+        }
+
+        currentAppearance = appearance
         currentSide = session.side
-        currentMode = mode
+        currentMode = appearance.materialMode
         currentFormStyle = formStyle
-        this.blurActive = blurActive
+        this.blurActive = appearance.blurActive
         darkTheme = isNightMode()
         this.layoutModeB = formStyle == CapsuleFormStyle.BUBBLE_SLIM
-        val isNewSession = session.sessionId != lastBoundSessionId
         lastBoundSessionId = session.sessionId
         if (isNewSession) {
             shownAtElapsedMs = SystemClock.elapsedRealtime()
+            bubbleDismissedForSessionId = null
+            bubbleShownForSessionId = null
+        } else if (formStyleChanged && this.layoutModeB) {
+            bubbleDismissedForSessionId = null
+            bubbleShownForSessionId = null
         }
 
-        val newInCall = session.isSecondaryInCall
-        if (isNewSession || newInCall != inCallMode) {
+        if (isNewSession || inCallChanged) {
             if (!newInCall) {
                 speakerOnState = false
                 micMutedState = false
@@ -395,14 +454,22 @@ class CapsuleView(
         bindAvatar(session, redact, isMini)
         updateActionButtonsUi()
 
-        // 极窄气泡形态：向内侧伸出细长横排毛玻璃小气泡，2.5 秒后自动收起
+        // 极窄气泡形态：每个会话仅自动展示一次横排毛玻璃小气泡，2.5 秒后自动收起
         if (this.layoutModeB && !redact) {
-            showBubbleForModeB(session)
+            if (bubbleDismissedForSessionId != session.sessionId) {
+                if (bubbleShownForSessionId != session.sessionId) {
+                    bubbleShownForSessionId = session.sessionId
+                    showBubbleForModeB(session, redact)
+                } else if (bubbleView.visibility == View.VISIBLE) {
+                    updateBubbleContentAndStyle(session, redact)
+                }
+            }
         } else {
             hideBubbleInternal()
         }
 
         invalidateOutline()
+        body.invalidateOutline()
         if (animateShimmer) playLiquidShimmer()
     }
 
@@ -465,16 +532,21 @@ class CapsuleView(
     }
 
     private fun applySwipeTrackAppearance(isVideo: Boolean) {
+        val opacityScale = currentAppearance.opacityScale
+        val rimScale = maxOf(0.45f, opacityScale)
+        val fillAlpha = ((if (darkTheme) 46 else 30) * opacityScale).roundToInt().coerceIn(0, 255)
+        val strokeAlpha = ((if (darkTheme) 65 else 45) * rimScale).roundToInt().coerceIn(0, 255)
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = ScreenMetricsUtil.dp(context, 28f).toFloat()
-            setColor(if (darkTheme) Color.argb(46, 255, 255, 255) else Color.argb(30, 15, 23, 42))
+            setColor(if (darkTheme) Color.argb(fillAlpha, 255, 255, 255) else Color.argb(fillAlpha, 15, 23, 42))
             setStroke(
                 ScreenMetricsUtil.dp(context, 1f).coerceAtLeast(1),
-                if (darkTheme) Color.argb(65, 255, 255, 255) else Color.argb(45, 15, 23, 42)
+                if (darkTheme) Color.argb(strokeAlpha, 255, 255, 255) else Color.argb(strokeAlpha, 15, 23, 42)
             )
         }
         swipeTrackContainer.background = bg
+        swipeThumbDeclineVisual = false
         swipeThumb.translationY = 0f
         swipeThumb.scaleX = 1f
         swipeThumb.scaleY = 1f
@@ -486,19 +558,18 @@ class CapsuleView(
 
     private fun setupVerticalSwipeTrack() {
         var startRawY = 0f
-        var startRawX = 0f
         var crossedThreshold = false
 
         swipeTrackContainer.setOnTouchListener { _, ev ->
             val maxTravel = ScreenMetricsUtil.dp(context, 46f).toFloat()
             val triggerDist = ScreenMetricsUtil.dp(context, 34f).toFloat()
-            val outwardCancelDist = ScreenMetricsUtil.dp(context, 26f).toFloat()
+            val visualSwapDist = ScreenMetricsUtil.dp(context, 14f).toFloat()
 
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startRawY = ev.rawY
-                    startRawX = ev.rawX
                     crossedThreshold = false
+                    swipeThumbDeclineVisual = false
                     swipeTrackActive = true
                     cancelLongPressTimer()
                     swipeThumb.animate().cancel()
@@ -507,15 +578,7 @@ class CapsuleView(
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - startRawX
                     val dy = ev.rawY - startRawY
-                    val outwardDx = if (currentSide.isLeft) -dx else dx
-                    if (outwardDx > outwardCancelDist && outwardDx > abs(dy) * 1.2f) {
-                        // 允许用户从滑轨外滑触发静音收起
-                        swipeTrackActive = false
-                        resetSwipeThumbSpring()
-                        return@setOnTouchListener false
-                    }
                     val clampedY = dy.coerceIn(-maxTravel, maxTravel)
                     swipeThumb.translationY = clampedY
 
@@ -524,10 +587,16 @@ class CapsuleView(
                     tvSwipeUpHint.alpha = (0.45f + 0.55f * (1f - downRatio)).coerceIn(0.25f, 1f)
                     tvSwipeDownHint.alpha = (0.45f + 0.55f * (1f - upRatio)).coerceIn(0.25f, 1f)
 
-                    if (clampedY > ScreenMetricsUtil.dp(context, 14f)) {
+                    if (clampedY > visualSwapDist && !swipeThumbDeclineVisual) {
+                        swipeThumbDeclineVisual = true
                         swipeThumb.setBackgroundResource(R.drawable.bg_btn_decline)
                         swipeThumb.setImageResource(R.drawable.ic_call_end_24)
-                    } else {
+                    } else if (clampedY < -visualSwapDist && swipeThumbDeclineVisual) {
+                        swipeThumbDeclineVisual = false
+                        swipeThumb.setBackgroundResource(R.drawable.bg_btn_accept)
+                        swipeThumb.setImageResource(if (lastIsVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)
+                    } else if (abs(clampedY) <= visualSwapDist && swipeThumbDeclineVisual) {
+                        swipeThumbDeclineVisual = false
                         swipeThumb.setBackgroundResource(R.drawable.bg_btn_accept)
                         swipeThumb.setImageResource(if (lastIsVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)
                     }
@@ -535,7 +604,9 @@ class CapsuleView(
                     val nowCrossed = abs(clampedY) >= triggerDist
                     if (nowCrossed && !crossedThreshold) {
                         crossedThreshold = true
-                        callbacks.onHapticTick()
+                        if (!isInImmunePeriod()) {
+                            callbacks.onHapticTick()
+                        }
                     } else if (!nowCrossed && crossedThreshold) {
                         crossedThreshold = false
                     }
@@ -563,12 +634,14 @@ class CapsuleView(
     }
 
     private fun resetSwipeThumbSpring() {
+        swipeThumbDeclineVisual = false
         swipeThumb.animate().cancel()
         swipeThumb.animate()
             .translationY(0f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(180L)
+            .setDuration(220L)
+            .setInterpolator(OvershootInterpolator(1.4f))
             .withEndAction {
                 swipeThumb.setBackgroundResource(R.drawable.bg_btn_accept)
                 swipeThumb.setImageResource(if (lastIsVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)
@@ -583,23 +656,27 @@ class CapsuleView(
             CapsuleFormStyle.CLASSIC_BUTTONS,
             CapsuleFormStyle.SWIPE_VERTICAL -> context.resources.getDimensionPixelSize(R.dimen.capsule_width)
             CapsuleFormStyle.BUBBLE_SLIM -> context.resources.getDimensionPixelSize(R.dimen.capsule_b_width)
-            CapsuleFormStyle.HORIZONTAL_BAR -> ScreenMetricsUtil.dp(context, if (inCall) 226f else 188f)
+            CapsuleFormStyle.HORIZONTAL_BAR -> ScreenMetricsUtil.dp(context, if (inCall) 236f else 204f)
             CapsuleFormStyle.MINI_FLOATING -> ScreenMetricsUtil.dp(context, 54f)
         }
     }
 
-    private fun showBubbleForModeB(session: CapsuleSession) {
-        bubbleCollapseRunnable?.let { uiHandler.removeCallbacks(it) }
-        bubbleView.text = "${session.title}  ·  ${session.subtitle}"
+    private fun updateBubbleContentAndStyle(session: CapsuleSession, redact: Boolean) {
+        bubbleView.text = "${session.displayTitle(redact)}  ·  ${session.displaySubtitle(redact)}"
         bubbleView.setTextColor(if (darkTheme) Color.WHITE else Color.rgb(30, 32, 36))
 
-        val bg = GradientDrawable()
-        bg.shape = GradientDrawable.RECTANGLE
-        bg.cornerRadius = ScreenMetricsUtil.dp(context, 20f).toFloat()
-        bg.setColor(
-            if (darkTheme) Color.parseColor("#D9232733") else Color.parseColor("#E8F7FAFD")
-        )
-        bg.setStroke(1, if (darkTheme) Color.argb(55, 255, 255, 255) else Color.WHITE)
+        val palette = currentAppearance.resolvePalette(darkTheme)
+        val opacityScale = currentAppearance.opacityScale
+        val rimScale = maxOf(0.45f, opacityScale)
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = ScreenMetricsUtil.dp(context, 20f).toFloat()
+            setColor(scaleColorAlpha(palette.bubbleBgColor, opacityScale))
+            setStroke(
+                ScreenMetricsUtil.dp(context, 1f).coerceAtLeast(1),
+                scaleColorAlpha(palette.bubbleStrokeColor, rimScale)
+            )
+        }
         bubbleView.background = bg
 
         val widthPx = ScreenMetricsUtil.dp(context, 152f)
@@ -613,12 +690,20 @@ class CapsuleView(
             blp.rightMargin = ScreenMetricsUtil.dp(context, 68f)
         }
         bubbleView.layoutParams = blp
+    }
+
+    private fun showBubbleForModeB(session: CapsuleSession, redact: Boolean) {
+        bubbleCollapseRunnable?.let { uiHandler.removeCallbacks(it) }
+        updateBubbleContentAndStyle(session, redact)
+
         bubbleView.visibility = View.VISIBLE
         bubbleView.alpha = 0f
         bubbleView.animate().alpha(1f).setDuration(180L).start()
 
+        val sessionId = session.sessionId
         val r = Runnable {
             if (bubbleView.visibility == View.VISIBLE) {
+                bubbleDismissedForSessionId = sessionId
                 bubbleView.animate().alpha(0f).setDuration(200L).withEndAction {
                     hideBubbleInternal()
                     callbacks.onBubbleAutoCollapsed()
@@ -630,12 +715,13 @@ class CapsuleView(
     }
 
     fun hideBubbleImmediately() {
-        bubbleCollapseRunnable?.let { uiHandler.removeCallbacks(it) }
-        bubbleCollapseRunnable = null
+        bubbleDismissedForSessionId = lastBoundSessionId
         hideBubbleInternal()
     }
 
     private fun hideBubbleInternal() {
+        bubbleCollapseRunnable?.let { uiHandler.removeCallbacks(it) }
+        bubbleCollapseRunnable = null
         bubbleView.animate().cancel()
         bubbleView.visibility = View.GONE
         bubbleView.alpha = 1f
@@ -738,16 +824,24 @@ class CapsuleView(
     }
 
     private fun applyGlassBackground() {
-        val d = GlassSurfaceDrawable(
-            currentMode,
-            darkTheme,
-            currentSide,
-            blurActive,
-            context.resources.displayMetrics.density
-        )
-        d.phase = 0.30f
-        glassDrawable = d
-        body.background = d
+        val existing = glassDrawable
+        if (existing != null) {
+            existing.updateConfig(currentAppearance, darkTheme, currentSide)
+            if (body.background !== existing) {
+                body.background = existing
+            }
+        } else {
+            val d = GlassSurfaceDrawable(
+                appearance = currentAppearance,
+                dark = darkTheme,
+                side = currentSide,
+                density = context.resources.displayMetrics.density
+            )
+            d.phase = 0.30f
+            glassDrawable = d
+            body.background = d
+        }
+        body.invalidateOutline()
     }
 
     private fun applyTypographyColors() {
@@ -795,8 +889,11 @@ class CapsuleView(
 
     private fun resetButtonVisual(btn: ImageButton) {
         btn.animate().cancel()
-        btn.scaleX = 1f
-        btn.scaleY = 1f
+        btn.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(110L)
+            .start()
     }
 
     private fun setupActionButton(btn: ImageButton, onClick: () -> Unit) {
@@ -922,9 +1019,15 @@ class CapsuleView(
                 val dy = ev.rawY - downRawY
                 val outwardDx = if (currentSide.isLeft) -dx else dx
 
-                if (outwardDx > ScreenMetricsUtil.dp(context, 10f) && outwardDx > abs(dy) * 1.15f) {
+                val inSwipeTrack = swipeTrackActive || isTouchInsideSwipeTrack(downRawX, downRawY)
+                val outwardThresholdPx = ScreenMetricsUtil.dp(context, if (inSwipeTrack) 24f else 10f)
+                val outwardSlope = if (inSwipeTrack) 1.4f else 1.15f
+                if (outwardDx > outwardThresholdPx && outwardDx > abs(dy) * outwardSlope) {
                     cancelLongPressTimer()
-                    swipeTrackActive = false
+                    if (swipeTrackActive) {
+                        swipeTrackActive = false
+                        resetSwipeThumbSpring()
+                    }
                     touchMode = TouchMode.SWIPE_OUT
                     callbacks.onHapticTick()
                     return true

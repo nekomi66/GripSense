@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import com.gripsense.caller.App
 import com.gripsense.caller.ipc.IGripUserService
@@ -90,6 +91,14 @@ object ShizukuManager {
     @Volatile
     private var touchTransform: com.gripsense.caller.engine.TouchTransform =
         com.gripsense.caller.engine.TouchTransform()
+
+    @Volatile
+    private var cachedFgPkg: String? = null
+
+    @Volatile
+    private var cachedFgPkgAtMs: Long = 0L
+
+    private val fgPkgRefreshPending = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val userServiceArgs by lazy {
         Shizuku.UserServiceArgs(
@@ -430,6 +439,8 @@ object ShizukuManager {
 
     private fun handleServiceLost(newState: ConnectionState) {
         remoteService = null
+        cachedFgPkg = null
+        cachedFgPkgAtMs = 0L
         bindingInProgress = false
         cancelRetry()
         setState(newState)
@@ -609,12 +620,23 @@ object ShizukuManager {
 
     fun getForegroundPackageCached(): String? {
         val s = remoteService ?: return null
-        return try {
-            s.foregroundPackage?.takeIf { it.isNotBlank() }
-        } catch (t: Throwable) {
-            onRemoteError(t)
-            null
+        val now = SystemClock.elapsedRealtime()
+        if ((cachedFgPkgAtMs == 0L || now - cachedFgPkgAtMs > 800L) &&
+            fgPkgRefreshPending.compareAndSet(false, true)
+        ) {
+            cachedFgPkgAtMs = now
+            ioExecutor.execute {
+                try {
+                    cachedFgPkg = s.foregroundPackage?.takeIf { it.isNotBlank() }
+                    cachedFgPkgAtMs = SystemClock.elapsedRealtime()
+                } catch (t: Throwable) {
+                    onRemoteError(t)
+                } finally {
+                    fgPkgRefreshPending.set(false)
+                }
+            }
         }
+        return cachedFgPkg
     }
 
     fun isInputMethodShownCached(): Boolean {
@@ -641,6 +663,26 @@ object ShizukuManager {
         val s = remoteService ?: return false
         return try {
             s.telecomAction(action)
+        } catch (t: Throwable) {
+            onRemoteError(t)
+            false
+        }
+    }
+
+    fun setSpeakerphoneOn(on: Boolean): Boolean {
+        val s = remoteService ?: return false
+        return try {
+            s.setSpeakerphoneOn(on)
+        } catch (t: Throwable) {
+            onRemoteError(t)
+            false
+        }
+    }
+
+    fun setMicrophoneMute(muted: Boolean): Boolean {
+        val s = remoteService ?: return false
+        return try {
+            s.setMicrophoneMute(muted)
         } catch (t: Throwable) {
             onRemoteError(t)
             false
@@ -750,6 +792,8 @@ object ShizukuManager {
         snapshotListener = null
         val svc = remoteService
         remoteService = null
+        cachedFgPkg = null
+        cachedFgPkgAtMs = 0L
         if (svc != null) {
             try {
                 svc.unregisterCallback(callbackStub)
