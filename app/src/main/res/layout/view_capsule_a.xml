@@ -40,6 +40,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/subtitleRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="1dp"
@@ -92,28 +93,103 @@
         android:layout_marginEnd="8dp"
         android:layout_marginBottom="@dimen/capsule_gap_bottom" />
 
-    <ImageButton
-        android:id="@+id/btnPrimary"
-        android:layout_width="@dimen/capsule_button_size"
-        android:layout_height="@dimen/capsule_button_size"
-        android:background="@drawable/bg_btn_accept"
-        android:contentDescription="主操作键"
-        android:padding="13dp"
-        android:scaleType="center"
-        android:src="@drawable/ic_call_24" />
+    <!-- 按键区：来电为双键（接听/挂断），通话中为三键（免提/静音/挂断）；横向形态自动切换为水平排布 -->
+    <LinearLayout
+        android:id="@+id/actionsContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="vertical">
 
-    <Space
-        android:layout_width="1dp"
-        android:layout_height="@dimen/capsule_button_spacing" />
+        <ImageButton
+            android:id="@+id/btnPrimary"
+            android:layout_width="@dimen/capsule_button_size"
+            android:layout_height="@dimen/capsule_button_size"
+            android:background="@drawable/bg_btn_accept"
+            android:contentDescription="主操作键"
+            android:padding="13dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_call_24" />
 
-    <ImageButton
-        android:id="@+id/btnSecondary"
-        android:layout_width="@dimen/capsule_button_size"
-        android:layout_height="@dimen/capsule_button_size"
-        android:background="@drawable/bg_btn_decline"
-        android:contentDescription="挂断"
-        android:padding="13dp"
-        android:scaleType="center"
-        android:src="@drawable/ic_call_end_24" />
+        <Space
+            android:id="@+id/spacePrimaryToMute"
+            android:layout_width="1dp"
+            android:layout_height="8dp"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/btnMute"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="@drawable/bg_btn_speaker_off"
+            android:contentDescription="麦克风静音"
+            android:padding="10dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_mic_off_24"
+            android:visibility="gone" />
+
+        <Space
+            android:id="@+id/spaceToSecondary"
+            android:layout_width="1dp"
+            android:layout_height="@dimen/capsule_button_spacing" />
+
+        <ImageButton
+            android:id="@+id/btnSecondary"
+            android:layout_width="@dimen/capsule_button_size"
+            android:layout_height="@dimen/capsule_button_size"
+            android:background="@drawable/bg_btn_decline"
+            android:contentDescription="挂断"
+            android:padding="13dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_call_end_24" />
+    </LinearLayout>
+
+    <!-- 纵向滑轨区（SWIPE_VERTICAL 来电形态专用）：上滑接听、下滑拒接 -->
+    <FrameLayout
+        android:id="@+id/swipeTrackContainer"
+        android:layout_width="56dp"
+        android:layout_height="146dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvSwipeUpHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:lineSpacingMultiplier="0.95"
+            android:text="↑\n接听"
+            android:textColor="#FF4ADE80"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvSwipeDownHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="6dp"
+            android:gravity="center"
+            android:lineSpacingMultiplier="0.95"
+            android:text="拒接\n↓"
+            android:textColor="#FFF87171"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/swipeThumb"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_btn_accept"
+            android:contentDescription="上滑接听下滑拒接"
+            android:elevation="4dp"
+            android:padding="12dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_call_24" />
+    </FrameLayout>
 
 </merge>

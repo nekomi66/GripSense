@@ -269,6 +269,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     private val ongoingCallNotifMap = HashMap<String, Long>()
     private var lastKnownCallerTitle: String = "通话中"
     private var secondaryTogglePreviewState: Boolean = false
+    private var secondaryMutePreviewState: Boolean = false
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -475,10 +476,21 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             val title = n.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()
             if (!title.isNullOrBlank()) lastKnownCallerTitle = title
             startProximityIfNeeded()
-            // 不立即删：600ms 后以 activeNotifications + strict 判据复核，防误分类闪退
-            if (stack.findByNotificationKey(sbn.key) != null) {
-                scheduleReverify(sbn.key, 600L, "inCall")
-                ensureWatchdog()
+            val existing = stack.findByNotificationKey(sbn.key)
+            if (existing != null) {
+                if (!existing.isSecondaryInCall) {
+                    transitionSessionToInCall(existing, ongoingSbn = sbn, reason = "已接通，切换为免提/静音/挂断通话控制")
+                } else {
+                    // 已经在通话中态：同步更新最新的挂断 PendingIntent（如有变化）
+                    val updatedDecline = parser.resolveDeclineIntent(n, sbn.packageName)
+                    if (updatedDecline != null && updatedDecline != existing.declineActionIntent) {
+                        val updated = existing.copy(declineActionIntent = updatedDecline)
+                        stack.upsert(updated, preserveCollapsed = true)
+                        if (overlayController.isShowing() && overlayController.currentDisplayedSession()?.sessionId == updated.sessionId) {
+                            overlayController.updateSessionContent(updated)
+                        }
+                    }
+                }
             }
             return
         }
@@ -1094,8 +1106,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         if (session.isSimulated) {
             HapticUtil.acceptCrisp(appContext)
             prefs.learnYRatio(session.side, overlayController.currentTargetYRatio())
-            stack.removeById(session.sessionId)
-            advanceOrDismissAfterSessionEnd("已模拟接听「${session.title}」（清脆短震）")
+            transitionSessionToInCall(session, ongoingSbn = null, reason = "已模拟接听「${session.title}」· 切换为免提/静音/挂断")
             return
         }
 
@@ -1109,6 +1120,24 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         pendingActionJob = scope.launch {
             runVerifiedActionLoop(session, isAnswer = true)
         }
+    }
+
+    override fun onMuteAction(session: CapsuleSession) {
+        if (!session.isSecondaryInCall) return
+        if (session.isSimulated) {
+            secondaryMutePreviewState = !secondaryMutePreviewState
+            refreshSecondaryButtonVisual()
+            HapticUtil.touchTick(appContext)
+            OverlayEventBus.post("通话中预览：麦克风${if (secondaryMutePreviewState) "已静音" else "已取消静音"}")
+            return
+        }
+        val (ok, muted) = actionExecutor.toggleMicrophoneMute()
+        if (ok) {
+            secondaryMutePreviewState = muted
+            refreshSecondaryButtonVisual()
+        }
+        HapticUtil.touchTick(appContext)
+        OverlayEventBus.post(if (ok) "麦克风${if (muted) "已静音" else "已取消静音"}" else "麦克风静音切换被系统拒绝")
     }
 
     override fun onSecondaryAction(session: CapsuleSession) {
@@ -1295,9 +1324,56 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         pendingActionSessionId = null
         // 无论接听还是挂断，外滑静音过的铃声都应在响铃结束后恢复；接听时同样要恢复。
         actionExecutor.restoreMutedRingIfNeeded()
+        if (isAnswer && !session.isSecondaryInCall) {
+            val activeNotifs = runCatching {
+                IncomingNotificationListenerHolder.activeInstance?.activeNotifications?.toList()
+            }.getOrNull().orEmpty()
+            val ongoingSbn = activeNotifs.firstOrNull {
+                (session.notificationKey != null && it.key == session.notificationKey) ||
+                    (it.packageName == session.packageName && parser.isInCallLike(it))
+            }
+            transitionSessionToInCall(session, ongoingSbn = ongoingSbn, reason = message)
+            return
+        }
         stack.removeById(session.sessionId)
         OverlayEventBus.post(message)
         advanceOrDismissAfterSessionEnd(null)
+    }
+
+    private fun transitionSessionToInCall(
+        source: CapsuleSession,
+        ongoingSbn: StatusBarNotification?,
+        reason: String
+    ) {
+        stopRingOverlayWatchdog()
+        stack.removeById(source.sessionId)
+        val ongoingDecline = ongoingSbn?.notification?.let { n ->
+            parser.resolveDeclineIntent(n, ongoingSbn.packageName)
+        }
+        val activeSide = if (overlayController.isShowing()) overlayController.currentSide() else source.side
+        val inCallSession = source.copy(
+            sessionId = "incall_${source.sessionId}",
+            notificationKey = ongoingSbn?.key ?: source.notificationKey,
+            subtitle = if (!source.isSimulated && audioRouteHelper.hasBluetoothCallDevice()) "蓝牙通话中" else "通话中",
+            isSecondaryInCall = true,
+            side = activeSide,
+            acceptActionIntent = null,
+            declineActionIntent = ongoingDecline ?: source.declineActionIntent,
+            collapsedBySwipe = false
+        )
+        stack.upsert(inCallSession, preserveCollapsed = false)
+        secondaryTogglePreviewState = if (source.isSimulated) false else audioRouteHelper.isSpeakerOn()
+        secondaryMutePreviewState = if (source.isSimulated) false else audioRouteHelper.isMicrophoneMuted()
+        if (overlayController.isShowing()) {
+            overlayController.updateSessionContent(inCallSession)
+        } else {
+            overlayController.showSession(inCallSession, prefs.hotYRatio(activeSide), "通话中控制")
+        }
+        overlayController.setInCallToggleStates(secondaryTogglePreviewState, secondaryMutePreviewState)
+        if (!source.isSimulated) {
+            startProximityIfNeeded()
+        }
+        OverlayEventBus.post(reason)
     }
 
     private fun buildFailureDiagnostic(
@@ -1405,31 +1481,23 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             refreshSecondaryButtonVisual()
             HapticUtil.touchTick(appContext)
             OverlayEventBus.post(
-                "二次面板预览：${if (isBluetoothMicMutePreferred()) "麦克风静音键" else "免提键"}切换为 $secondaryTogglePreviewState（真实通话将真实切换音频路由）"
+                "通话中预览：免提已${if (secondaryTogglePreviewState) "开启" else "关闭"}（真实通话将真实切换扬声器）"
             )
             return
         }
 
-        if (isBluetoothMicMutePreferred()) {
-            val (ok, muted) = actionExecutor.toggleMicrophoneMute()
-            if (ok) {
-                secondaryTogglePreviewState = muted
-                refreshSecondaryButtonVisual()
-            }
-            OverlayEventBus.post(if (ok) "蓝牙麦克风静音：${if (muted) "已静音" else "已取消静音"}" else "麦克风静音切换被系统拒绝")
-        } else {
-            val target = !audioRouteHelper.isSpeakerOn()
-            val ok = actionExecutor.setSpeakerOn(target)
-            if (ok) {
-                secondaryTogglePreviewState = target
-                refreshSecondaryButtonVisual()
-            }
-            OverlayEventBus.post(if (ok) "扬声器已${if (target) "开启（免提）" else "关闭（听筒）"}" else "扬声器切换失败")
+        val target = !audioRouteHelper.isSpeakerOn()
+        val ok = actionExecutor.setSpeakerOn(target)
+        if (ok) {
+            secondaryTogglePreviewState = target
+            refreshSecondaryButtonVisual()
         }
+        HapticUtil.touchTick(appContext)
+        OverlayEventBus.post(if (ok) "扬声器已${if (target) "开启（免提）" else "关闭（听筒）"}" else "扬声器切换失败")
     }
 
     private fun refreshSecondaryButtonVisual() {
-        overlayController.setSecondaryToggleState(secondaryTogglePreviewState)
+        overlayController.setInCallToggleStates(secondaryTogglePreviewState, secondaryMutePreviewState)
     }
 
     override fun onOutsideSwipeSilence(session: CapsuleSession) {
@@ -1535,16 +1603,23 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
             TelephonyManager.CALL_STATE_OFFHOOK -> {
                 offhookVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
-                val verify = Runnable {
-                    offhookVerifyRunnable = null
-                    if (phoneState != TelephonyManager.CALL_STATE_OFFHOOK) return@Runnable
-                    stack.activeSessions().filter { !it.isSimulated && it.isCarrierCall }
-                        .forEach { sess ->
-                            sess.notificationKey?.let { scheduleReverify(it, 0L, "offhook") }
-                        }
+                offhookVerifyRunnable = null
+                actionExecutor.restoreMutedRingIfNeeded()
+                val activeNotifs = runCatching {
+                    IncomingNotificationListenerHolder.activeInstance?.activeNotifications?.toList()
+                }.getOrNull().orEmpty()
+                val ringingCarriers = stack.activeSessions().filter {
+                    !it.isSimulated && it.isCarrierCall && !it.isSecondaryInCall
                 }
-                offhookVerifyRunnable = verify
-                mainHandler.postDelayed(verify, 1200L)
+                for (sess in ringingCarriers) {
+                    val ongoingSbn = activeNotifs.firstOrNull {
+                        (sess.notificationKey != null && it.key == sess.notificationKey) ||
+                            (parser.isCarrierPackage(it.packageName) && parser.isInCallLike(it))
+                    }
+                    // 接听后立即从接听键切换为免提/静音/挂断三键，避免残留接听按钮
+                    transitionSessionToInCall(sess, ongoingSbn = ongoingSbn, reason = "已接通通话，切换为免提/静音/挂断控制")
+                }
+                startProximityIfNeeded()
             }
 
             TelephonyManager.CALL_STATE_RINGING -> {
@@ -1629,6 +1704,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             fusionEngine.updateTuning(currentImuTuning())
             fusionEngine.beginNewSession(side, 0f, android.os.SystemClock.elapsedRealtime())
             overlayController.showSession(s, prefs.hotYRatio(side), "二次面板热区")
+            secondaryTogglePreviewState = audioRouteHelper.isSpeakerOn()
+            secondaryMutePreviewState = audioRouteHelper.isMicrophoneMuted()
+            overlayController.setInCallToggleStates(secondaryTogglePreviewState, secondaryMutePreviewState)
             startImuAndFusionLoop()
             OverlayEventBus.post("贴耳后拿离且屏幕点亮：已拉起通话中二次面板")
         }

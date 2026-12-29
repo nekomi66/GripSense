@@ -88,6 +88,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvBlacklistList: TextView
     private lateinit var tvCalibrationStatus: TextView
     private lateinit var tvMaterialDesc: TextView
+    private lateinit var tvCapsuleFormDesc: TextView
     private lateinit var tvModelDesc: TextView
     private lateinit var tvVersion: TextView
     private lateinit var tvUpdateStatus: TextView
@@ -185,6 +186,7 @@ class MainActivity : AppCompatActivity() {
         tvBlacklistList = findViewById(R.id.tvBlacklistList)
         tvCalibrationStatus = findViewById(R.id.tvCalibrationStatus)
         tvMaterialDesc = findViewById(R.id.tvMaterialDesc)
+        tvCapsuleFormDesc = findViewById(R.id.tvCapsuleFormDesc)
         tvModelDesc = findViewById(R.id.tvModelDesc)
         tvVersion = findViewById(R.id.tvVersion)
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
@@ -297,6 +299,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnLearnRightGrip).setOnClickListener { startQuickGripLearn(HandSide.RIGHT) }
 
         setupMaterialSegment()
+        setupCapsuleFormSegment()
         setupModelSegment()
         setupSimSceneList()
         setupLabSwitches()
@@ -304,6 +307,56 @@ class MainActivity : AppCompatActivity() {
         setupSliders()
         setupBlacklistEditor()
         setupWindowInsets()
+    }
+
+    private fun setupCapsuleFormSegment() {
+        updateCapsuleFormSelection()
+        findViewById<TextView>(R.id.segFormClassic).setOnClickListener { selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.CLASSIC_BUTTONS) }
+        findViewById<TextView>(R.id.segFormSwipe).setOnClickListener { selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.SWIPE_VERTICAL) }
+        findViewById<TextView>(R.id.segFormBubble).setOnClickListener { selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.BUBBLE_SLIM) }
+        findViewById<TextView>(R.id.segFormHorizontal).setOnClickListener { selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.HORIZONTAL_BAR) }
+        findViewById<TextView>(R.id.segFormMini).setOnClickListener { selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.MINI_FLOATING) }
+        findViewById<View>(R.id.btnPreviewCapsuleForm).setOnClickListener {
+            triggerSimulatedCall(SimScene.STRANGER_NUMBER)
+        }
+    }
+
+    private fun selectCapsuleForm(style: com.gripsense.caller.overlay.CapsuleFormStyle) {
+        prefs.capsuleFormStyle = style
+        CallRuntime.refreshOverlayVisuals()
+        updateCapsuleFormSelection()
+    }
+
+    private fun updateCapsuleFormSelection() {
+        val current = prefs.capsuleFormStyle
+        val dp = resources.displayMetrics.density
+        val pairs = listOf(
+            R.id.segFormClassic to com.gripsense.caller.overlay.CapsuleFormStyle.CLASSIC_BUTTONS,
+            R.id.segFormSwipe to com.gripsense.caller.overlay.CapsuleFormStyle.SWIPE_VERTICAL,
+            R.id.segFormBubble to com.gripsense.caller.overlay.CapsuleFormStyle.BUBBLE_SLIM,
+            R.id.segFormHorizontal to com.gripsense.caller.overlay.CapsuleFormStyle.HORIZONTAL_BAR,
+            R.id.segFormMini to com.gripsense.caller.overlay.CapsuleFormStyle.MINI_FLOATING
+        )
+        for ((id, style) in pairs) {
+            val tv = findViewById<TextView>(id)
+            val selected = style == current
+            if (selected) {
+                val bg = GradientDrawable()
+                bg.shape = GradientDrawable.RECTANGLE
+                bg.cornerRadius = 7 * dp
+                bg.setColor(ContextCompat.getColor(this, R.color.segment_selected))
+                tv.background = bg
+                tv.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+                tv.setTypeface(null, android.graphics.Typeface.BOLD)
+                tv.elevation = 2 * dp
+            } else {
+                tv.background = null
+                tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+                tv.setTypeface(null, android.graphics.Typeface.NORMAL)
+                tv.elevation = 0f
+            }
+        }
+        tvCapsuleFormDesc.text = current.description
     }
 
     private fun setupMaterialSegment() {
@@ -413,7 +466,7 @@ class MainActivity : AppCompatActivity() {
             SceneRow(SimScene.STRANGER_NUMBER, R.drawable.ic_call_24, "陌生 11 位长号", "微缩分段数字 + 归属地/骚扰提示", Color.rgb(255, 149, 0)),
             SceneRow(SimScene.WECHAT_VIDEO, R.drawable.ic_videocam_24, "微信视频来电", "摄像机接听图标 + 「视频」高亮", Color.rgb(52, 199, 89)),
             SceneRow(SimScene.WECHAT_CLONE, R.drawable.ic_groups_24, "微信分身来电", "双开识别 · 橙色分身角标", Color.rgb(175, 82, 222)),
-            SceneRow(SimScene.EAR_PICKUP_PANEL, R.drawable.ic_speaker_24, "贴耳拿离二次面板", "免提/挂断双键模式预览", Color.rgb(90, 200, 250))
+            SceneRow(SimScene.EAR_PICKUP_PANEL, R.drawable.ic_speaker_24, "贴耳拿离二次面板", "免提/静音/挂断三键模式预览", Color.rgb(90, 200, 250))
         )
 
         val inflater = LayoutInflater.from(this)
@@ -507,10 +560,6 @@ class MainActivity : AppCompatActivity() {
             },
             SettingSpec("followFinger", "指尖位置演示", "开启后点击模拟场景直接跟随最近触点侧与高度弹出", prefs.followFingerInDemo) {
                 prefs.followFingerInDemo = it
-            },
-            SettingSpec("layoutModeB", "排版方案 B 小气泡", "64dp 极窄胶囊 + 外伸气泡，2.5 秒自动收起", prefs.layoutModeB) {
-                prefs.layoutModeB = it
-                CallRuntime.refreshOverlayVisuals()
             },
             SettingSpec("privacy", "锁屏隐私脱敏", "锁定时显示「张* / 新来电」，解锁自动恢复", prefs.privacyRedactEnabled) {
                 prefs.privacyRedactEnabled = it

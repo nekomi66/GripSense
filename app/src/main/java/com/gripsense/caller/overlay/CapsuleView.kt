@@ -25,25 +25,21 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Space
 import android.widget.TextView
 import com.gripsense.caller.R
 import com.gripsense.caller.statemachine.CapsuleSession
 import com.gripsense.caller.statemachine.HandSide
-import com.gripsense.caller.util.BitmapCircleUtil
 import com.gripsense.caller.util.ScreenMetricsUtil
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
- * 升级版半胶囊 View（方案 A 默认 + 方案 B 外侧细长横排气泡可开关）：
- * - 三档玻璃材质自绘切换（原生毛玻璃 / 经典磨砂 / 液态玻璃）；
- * - 精修圆角（贴边侧 6dp 平齐小圆角、内侧 30dp 饱满大圆角）、双层折射边；
- * - 信息头：16dp 真圆头像（真实通知 LargeIcon 或首字渐变色块）+ 12sp 加粗跑马灯姓名；
- *   副行：12dp 来源 App 小图标 + 分身角标 + 9.5sp 等宽数字副标题（视频关键词高亮）；
- * - 主键模式：普通接听/视频接听；二次面板下切换为免提键或蓝牙麦克风静音键；挂断键保持红色。
- * - 300ms 免疫期、按压 0.92 缩放、外滑静音手势、长按/垂直拖拽、按压即锁；
- * - 液态玻璃流光仅在入场与按下瞬间短时驱动，静止零重绘功耗。
+ * 多形态侧边来电/通话中胶囊 View：
+ * - 支持 5 种形态（CapsuleFormStyle）：经典双键 / 上下滑动 / 极窄气泡 / 横向药丸 / 极简微丸；
+ * - 支持三档玻璃材质（原生毛玻璃 / 经典磨砂 / 液态玻璃）；
+ * - 来电态按所选形态展示接听/拒接；接通后（isSecondaryInCall == true）自动切换为「免提 + 静音 + 挂断」三键控制；
+ * - 300ms 免疫期、按压 0.92 缩放、外滑静音收起、长按/拖拽高度微调、按压即锁。
  */
 @Suppress("RtlHardcoded")
 class CapsuleView(
@@ -53,6 +49,7 @@ class CapsuleView(
 
     interface Callbacks {
         fun onPrimaryButtonClick()
+        fun onMuteButtonClick()
         fun onSecondaryButtonClick()
         fun onOutsideSwipeTriggered()
         fun onOutsideSwipeCancelled()
@@ -68,14 +65,25 @@ class CapsuleView(
     private val body: LinearLayout
     private val bubbleView: TextView
 
+    private val infoHeader: LinearLayout
+    private val subtitleRow: LinearLayout
     private val tvTitle: TextView
     private val tvSubtitle: TextView
     private val tvCloneBadge: TextView
     private val ivAvatar: ImageView
     private val ivSourceIcon: ImageView
     private val dividerView: View
+    private val actionsContainer: LinearLayout
     private val btnPrimary: ImageButton
+    private val spacePrimaryToMute: Space
+    private val btnMute: ImageButton
+    private val spaceToSecondary: Space
     private val btnSecondary: ImageButton
+
+    private val swipeTrackContainer: FrameLayout
+    private val tvSwipeUpHint: TextView
+    private val tvSwipeDownHint: TextView
+    private val swipeThumb: ImageView
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private var shimmerAnimator: ValueAnimator? = null
@@ -83,6 +91,7 @@ class CapsuleView(
 
     private var glassDrawable: GlassSurfaceDrawable? = null
     private var currentMode: CapsuleMaterialMode = CapsuleMaterialMode.SYSTEM_BLUR
+    private var currentFormStyle: CapsuleFormStyle = CapsuleFormStyle.CLASSIC_BUTTONS
     private var darkTheme: Boolean = true
     private var blurActive: Boolean = false
     private var layoutModeB: Boolean = false
@@ -94,21 +103,26 @@ class CapsuleView(
     var immuneDurationMs: Long = 300L
     private var lastBoundSessionId: String? = null
 
-    // 主键模式：0=接听/视频，1=免提切换，2=蓝牙麦克风静音
-    private var primaryMode: Int = 0
-    private var toggleOnState: Boolean = false
+    // 是否处于通话中三键态（免提 + 静音 + 挂断）
+    private var inCallMode: Boolean = false
+    private var lastIsVideo: Boolean = false
+    private var speakerOnState: Boolean = false
+    private var micMutedState: Boolean = false
 
     private var touchMode: TouchMode = TouchMode.NONE
     private var downRawX: Float = 0f
     private var downRawY: Float = 0f
     private var lastRawY: Float = 0f
+    private var swipeTrackActive: Boolean = false
 
     private val longPressRunnable = Runnable {
-        if (touchMode == TouchMode.NONE) {
+        if (touchMode == TouchMode.NONE && !swipeTrackActive) {
             touchMode = TouchMode.DRAG_Y
             resetButtonVisual(btnPrimary)
+            resetButtonVisual(btnMute)
             resetButtonVisual(btnSecondary)
             btnPrimary.isPressed = false
+            btnMute.isPressed = false
             btnSecondary.isPressed = false
             callbacks.onHapticTick()
         }
@@ -143,14 +157,25 @@ class CapsuleView(
 
         LayoutInflater.from(context).inflate(R.layout.view_capsule_a, body, true)
 
+        infoHeader = body.findViewById(R.id.infoHeader)
+        subtitleRow = body.findViewById(R.id.subtitleRow)
         tvTitle = body.findViewById(R.id.tvTitle)
         tvSubtitle = body.findViewById(R.id.tvSubtitle)
         tvCloneBadge = body.findViewById(R.id.tvCloneBadge)
         ivAvatar = body.findViewById(R.id.ivAvatar)
         ivSourceIcon = body.findViewById(R.id.ivSourceIcon)
         dividerView = body.findViewById(R.id.dividerView)
+        actionsContainer = body.findViewById(R.id.actionsContainer)
         btnPrimary = body.findViewById(R.id.btnPrimary)
+        spacePrimaryToMute = body.findViewById(R.id.spacePrimaryToMute)
+        btnMute = body.findViewById(R.id.btnMute)
+        spaceToSecondary = body.findViewById(R.id.spaceToSecondary)
         btnSecondary = body.findViewById(R.id.btnSecondary)
+
+        swipeTrackContainer = body.findViewById(R.id.swipeTrackContainer)
+        tvSwipeUpHint = body.findViewById(R.id.tvSwipeUpHint)
+        tvSwipeDownHint = body.findViewById(R.id.tvSwipeDownHint)
+        swipeThumb = body.findViewById(R.id.swipeThumb)
 
         tvTitle.fontFeatureSettings = "tnum"
         tvSubtitle.fontFeatureSettings = "tnum"
@@ -159,7 +184,14 @@ class CapsuleView(
             override fun getOutline(view: View, outline: Outline) {
                 val w = body.width.coerceAtLeast(1)
                 val h = body.height.coerceAtLeast(1)
-                val r = ScreenMetricsUtil.dp(context, 30f).toFloat()
+                val r = ScreenMetricsUtil.dp(
+                    context,
+                    when (currentFormStyle) {
+                        CapsuleFormStyle.HORIZONTAL_BAR -> 28f
+                        CapsuleFormStyle.MINI_FLOATING -> 24f
+                        else -> 30f
+                    }
+                ).toFloat()
                 if (currentSide.isLeft) {
                     outline.setRoundRect(0, 0, w, h, r)
                 } else {
@@ -169,15 +201,18 @@ class CapsuleView(
             }
         }
 
-        setupActionButton(btnPrimary, isPrimary = true)
-        setupActionButton(btnSecondary, isPrimary = false)
+        setupActionButton(btnPrimary) { callbacks.onPrimaryButtonClick() }
+        setupActionButton(btnMute) { callbacks.onMuteButtonClick() }
+        setupActionButton(btnSecondary) { callbacks.onSecondaryButtonClick() }
+        setupVerticalSwipeTrack()
     }
 
     /**
      * 绑定会话展示。
      * @param redact 是否应用锁屏隐私脱敏
-     * @param useMicMuteButton 二次面板是否采用蓝牙麦克风静音键
+     * @param useMicMuteButton 兼容保留参数；通话中三键均独立展示
      * @param animateShimmer 是否触发一次液态流光动效
+     * @param formStyle 胶囊形态（默认经典双键或兼容 layoutModeB）
      */
     fun bind(
         session: CapsuleSession,
@@ -186,39 +221,127 @@ class CapsuleView(
         blurActive: Boolean,
         layoutModeB: Boolean,
         useMicMuteButton: Boolean,
-        animateShimmer: Boolean
+        animateShimmer: Boolean,
+        formStyle: CapsuleFormStyle = if (layoutModeB) CapsuleFormStyle.BUBBLE_SLIM else CapsuleFormStyle.CLASSIC_BUTTONS
     ) {
         currentSide = session.side
         currentMode = mode
+        currentFormStyle = formStyle
         this.blurActive = blurActive
         darkTheme = isNightMode()
-        this.layoutModeB = layoutModeB
+        this.layoutModeB = formStyle == CapsuleFormStyle.BUBBLE_SLIM
         val isNewSession = session.sessionId != lastBoundSessionId
         lastBoundSessionId = session.sessionId
         if (isNewSession) {
             shownAtElapsedMs = SystemClock.elapsedRealtime()
         }
 
-        val newPrimaryMode = when {
-            !session.isSecondaryInCall -> 0
-            useMicMuteButton -> 2
-            else -> 1
+        val newInCall = session.isSecondaryInCall
+        if (isNewSession || newInCall != inCallMode) {
+            if (!newInCall) {
+                speakerOnState = false
+                micMutedState = false
+            }
         }
-        if (isNewSession || newPrimaryMode != primaryMode) {
-            toggleOnState = false
-        }
-        primaryMode = newPrimaryMode
+        inCallMode = newInCall
+        lastIsVideo = session.isVideo
 
-        // 方案 A / B 宽度与气泡排布
-        val bodyWidth = ScreenMetricsUtil.dp(context, if (layoutModeB) 64f else 74f)
+        val isHorizontal = formStyle == CapsuleFormStyle.HORIZONTAL_BAR
+        val isMini = formStyle == CapsuleFormStyle.MINI_FLOATING
+        val useSwipeTrack = formStyle == CapsuleFormStyle.SWIPE_VERTICAL && !inCallMode
+
+        // 1. 主体尺寸、方向与贴边对齐
+        val bodyWidth = desiredBodyWidthPx(formStyle, inCallMode)
+        body.orientation = if (isHorizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        body.gravity = if (isHorizontal) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+        if (isHorizontal) {
+            val hPad = ScreenMetricsUtil.dp(context, 10f)
+            val vPad = ScreenMetricsUtil.dp(context, 8f)
+            body.setPadding(hPad, vPad, hPad, vPad)
+        } else {
+            val hPad = ScreenMetricsUtil.dp(context, if (isMini) 3f else 4f)
+            val vPad = if (isMini) {
+                ScreenMetricsUtil.dp(context, 8f)
+            } else {
+                context.resources.getDimensionPixelSize(R.dimen.capsule_top_bottom_pad)
+            }
+            body.setPadding(hPad, vPad, hPad, vPad)
+        }
+
         val bodyLp = body.layoutParams as LayoutParams
         bodyLp.width = bodyWidth
-        if (currentSide.isLeft) {
-            bodyLp.gravity = Gravity.LEFT or Gravity.TOP
-        } else {
-            bodyLp.gravity = Gravity.RIGHT or Gravity.TOP
-        }
+        bodyLp.height = LayoutParams.WRAP_CONTENT
+        bodyLp.gravity = (if (currentSide.isLeft) Gravity.LEFT else Gravity.RIGHT) or Gravity.TOP
         body.layoutParams = bodyLp
+
+        // 2. 头部信息区与分隔线适配各形态
+        val headerLp = infoHeader.layoutParams as LinearLayout.LayoutParams
+        val dividerLp = dividerView.layoutParams as LinearLayout.LayoutParams
+        when {
+            isHorizontal -> {
+                headerLp.width = ScreenMetricsUtil.dp(context, if (inCallMode) 68f else 76f)
+                headerLp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+                infoHeader.layoutParams = headerLp
+                tvTitle.visibility = View.VISIBLE
+                subtitleRow.visibility = View.VISIBLE
+
+                dividerLp.width = ScreenMetricsUtil.dp(context, 1f).coerceAtLeast(1)
+                dividerLp.height = ScreenMetricsUtil.dp(context, 30f)
+                dividerLp.setMargins(
+                    ScreenMetricsUtil.dp(context, 6f), 0,
+                    ScreenMetricsUtil.dp(context, 8f), 0
+                )
+                dividerView.layoutParams = dividerLp
+                dividerView.visibility = View.VISIBLE
+            }
+
+            isMini -> {
+                headerLp.width = LinearLayout.LayoutParams.MATCH_PARENT
+                headerLp.height = ScreenMetricsUtil.dp(context, 22f)
+                infoHeader.layoutParams = headerLp
+                tvTitle.visibility = View.GONE
+                subtitleRow.visibility = View.GONE
+
+                dividerLp.width = LinearLayout.LayoutParams.MATCH_PARENT
+                dividerLp.height = context.resources.getDimensionPixelSize(R.dimen.capsule_divider_height)
+                dividerLp.setMargins(
+                    ScreenMetricsUtil.dp(context, 8f), ScreenMetricsUtil.dp(context, 4f),
+                    ScreenMetricsUtil.dp(context, 8f), ScreenMetricsUtil.dp(context, 6f)
+                )
+                dividerView.layoutParams = dividerLp
+                dividerView.visibility = View.VISIBLE
+            }
+
+            else -> {
+                headerLp.width = LinearLayout.LayoutParams.MATCH_PARENT
+                headerLp.height = context.resources.getDimensionPixelSize(R.dimen.capsule_header_height)
+                infoHeader.layoutParams = headerLp
+                tvTitle.visibility = View.VISIBLE
+                subtitleRow.visibility = View.VISIBLE
+
+                dividerLp.width = LinearLayout.LayoutParams.MATCH_PARENT
+                dividerLp.height = context.resources.getDimensionPixelSize(R.dimen.capsule_divider_height)
+                dividerLp.setMargins(
+                    ScreenMetricsUtil.dp(context, 8f),
+                    context.resources.getDimensionPixelSize(R.dimen.capsule_gap_top),
+                    ScreenMetricsUtil.dp(context, 8f),
+                    context.resources.getDimensionPixelSize(R.dimen.capsule_gap_bottom)
+                )
+                dividerView.layoutParams = dividerLp
+                dividerView.visibility = View.VISIBLE
+            }
+        }
+
+        // 3. 按键区 vs 纵向滑轨区切换
+        if (useSwipeTrack) {
+            actionsContainer.visibility = View.GONE
+            swipeTrackContainer.visibility = View.VISIBLE
+            applySwipeTrackAppearance(session.isVideo)
+        } else {
+            swipeTrackContainer.visibility = View.GONE
+            actionsContainer.visibility = View.VISIBLE
+            configureButtonsLayout(isHorizontal = isHorizontal, isMini = isMini, inCall = inCallMode)
+        }
 
         applyGlassBackground()
         applyTypographyColors()
@@ -226,17 +349,24 @@ class CapsuleView(
         val shownTitle = session.displayTitle(redact)
         val shownSubtitle = session.displaySubtitle(redact)
 
-        // 胶囊只有 64–74dp 宽，文字必须按真实可用宽度收缩，否则头像 + 标题 + 来源图标会横向溢出胶囊。
-        val innerWidth = bodyWidth - ScreenMetricsUtil.dp(context, 8f)
+        val innerWidth = if (isHorizontal) {
+            ScreenMetricsUtil.dp(context, if (inCallMode) 64f else 72f)
+        } else {
+            bodyWidth - ScreenMetricsUtil.dp(context, 8f)
+        }
         val avatarReserved = ScreenMetricsUtil.dp(context, 16f)
         tvTitle.maxWidth = (innerWidth - avatarReserved).coerceAtLeast(ScreenMetricsUtil.dp(context, 22f))
-        tvTitle.textSize = if (session.isSimulated || !redact) session.titleSp else 11.5f
+        tvTitle.textSize = when {
+            isHorizontal -> 11.5f
+            session.isSimulated || !redact -> session.titleSp
+            else -> 11.5f
+        }
         tvTitle.text = shownTitle
         tvTitle.isSelected = true
 
-        tvCloneBadge.visibility = if (session.isClone) View.VISIBLE else View.GONE
+        tvCloneBadge.visibility = if (session.isClone && !isMini) View.VISIBLE else View.GONE
 
-        if (session.sourceAppIcon != null && !session.isSecondaryInCall) {
+        if (session.sourceAppIcon != null && !session.isSecondaryInCall && !isMini) {
             ivSourceIcon.visibility = View.VISIBLE
             ivSourceIcon.setImageBitmap(session.sourceAppIcon)
         } else {
@@ -247,7 +377,7 @@ class CapsuleView(
         if (tvCloneBadge.visibility == View.VISIBLE) subtitleReserved += ScreenMetricsUtil.dp(context, 20f)
         tvSubtitle.maxWidth = (innerWidth - subtitleReserved).coerceAtLeast(ScreenMetricsUtil.dp(context, 22f))
 
-        if (session.isVideo && !redact) {
+        if (session.isVideo && !redact && !inCallMode) {
             val span = SpannableString(shownSubtitle)
             val idx = shownSubtitle.indexOf("视频")
             if (idx >= 0) {
@@ -262,13 +392,11 @@ class CapsuleView(
             tvSubtitle.text = shownSubtitle
         }
 
-        bindAvatar(session, redact)
-        updatePrimaryButtonUi(session.isVideo)
-        btnSecondary.setImageResource(R.drawable.ic_call_end_24)
-        btnSecondary.setBackgroundResource(R.drawable.bg_btn_decline)
+        bindAvatar(session, redact, isMini)
+        updateActionButtonsUi()
 
-        // 方案 B：向内侧伸出细长横排毛玻璃小气泡（姓名 · 号码/副标题），2.5 秒后自动收起
-        if (layoutModeB && !redact) {
+        // 极窄气泡形态：向内侧伸出细长横排毛玻璃小气泡，2.5 秒后自动收起
+        if (this.layoutModeB && !redact) {
             showBubbleForModeB(session)
         } else {
             hideBubbleInternal()
@@ -278,12 +406,193 @@ class CapsuleView(
         if (animateShimmer) playLiquidShimmer()
     }
 
+    private fun configureButtonsLayout(isHorizontal: Boolean, isMini: Boolean, inCall: Boolean) {
+        actionsContainer.orientation = if (isHorizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+
+        val btnSizePx = when {
+            isHorizontal && inCall -> ScreenMetricsUtil.dp(context, 38f)
+            isHorizontal -> ScreenMetricsUtil.dp(context, 42f)
+            isMini && inCall -> ScreenMetricsUtil.dp(context, 38f)
+            isMini -> ScreenMetricsUtil.dp(context, 40f)
+            inCall -> ScreenMetricsUtil.dp(context, 42f)
+            else -> context.resources.getDimensionPixelSize(R.dimen.capsule_button_size)
+        }
+        val btnPadPx = when {
+            btnSizePx <= ScreenMetricsUtil.dp(context, 40f) -> ScreenMetricsUtil.dp(context, 9f)
+            btnSizePx <= ScreenMetricsUtil.dp(context, 44f) -> ScreenMetricsUtil.dp(context, 10f)
+            else -> ScreenMetricsUtil.dp(context, 13f)
+        }
+        val gapPx = when {
+            isHorizontal -> ScreenMetricsUtil.dp(context, 7f)
+            inCall -> ScreenMetricsUtil.dp(context, 7f)
+            isMini -> ScreenMetricsUtil.dp(context, 8f)
+            else -> context.resources.getDimensionPixelSize(R.dimen.capsule_button_spacing)
+        }
+
+        fun applyBtnSize(btn: ImageButton) {
+            val lp = btn.layoutParams as LinearLayout.LayoutParams
+            lp.width = btnSizePx
+            lp.height = btnSizePx
+            btn.layoutParams = lp
+            btn.setPadding(btnPadPx, btnPadPx, btnPadPx, btnPadPx)
+        }
+
+        fun applySpaceSize(space: Space) {
+            val lp = space.layoutParams as LinearLayout.LayoutParams
+            if (isHorizontal) {
+                lp.width = gapPx
+                lp.height = 1
+            } else {
+                lp.width = 1
+                lp.height = gapPx
+            }
+            space.layoutParams = lp
+        }
+
+        applyBtnSize(btnPrimary)
+        applyBtnSize(btnMute)
+        applyBtnSize(btnSecondary)
+        applySpaceSize(spacePrimaryToMute)
+        applySpaceSize(spaceToSecondary)
+
+        if (inCall) {
+            btnMute.visibility = View.VISIBLE
+            spacePrimaryToMute.visibility = View.VISIBLE
+        } else {
+            btnMute.visibility = View.GONE
+            spacePrimaryToMute.visibility = View.GONE
+        }
+    }
+
+    private fun applySwipeTrackAppearance(isVideo: Boolean) {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = ScreenMetricsUtil.dp(context, 28f).toFloat()
+            setColor(if (darkTheme) Color.argb(46, 255, 255, 255) else Color.argb(30, 15, 23, 42))
+            setStroke(
+                ScreenMetricsUtil.dp(context, 1f).coerceAtLeast(1),
+                if (darkTheme) Color.argb(65, 255, 255, 255) else Color.argb(45, 15, 23, 42)
+            )
+        }
+        swipeTrackContainer.background = bg
+        swipeThumb.translationY = 0f
+        swipeThumb.scaleX = 1f
+        swipeThumb.scaleY = 1f
+        swipeThumb.setBackgroundResource(R.drawable.bg_btn_accept)
+        swipeThumb.setImageResource(if (isVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)
+        tvSwipeUpHint.alpha = 0.92f
+        tvSwipeDownHint.alpha = 0.92f
+    }
+
+    private fun setupVerticalSwipeTrack() {
+        var startRawY = 0f
+        var startRawX = 0f
+        var crossedThreshold = false
+
+        swipeTrackContainer.setOnTouchListener { _, ev ->
+            val maxTravel = ScreenMetricsUtil.dp(context, 46f).toFloat()
+            val triggerDist = ScreenMetricsUtil.dp(context, 34f).toFloat()
+            val outwardCancelDist = ScreenMetricsUtil.dp(context, 26f).toFloat()
+
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawY = ev.rawY
+                    startRawX = ev.rawX
+                    crossedThreshold = false
+                    swipeTrackActive = true
+                    cancelLongPressTimer()
+                    swipeThumb.animate().cancel()
+                    swipeThumb.animate().scaleX(1.06f).scaleY(1.06f).setDuration(90L).start()
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - startRawX
+                    val dy = ev.rawY - startRawY
+                    val outwardDx = if (currentSide.isLeft) -dx else dx
+                    if (outwardDx > outwardCancelDist && outwardDx > abs(dy) * 1.2f) {
+                        // 允许用户从滑轨外滑触发静音收起
+                        swipeTrackActive = false
+                        resetSwipeThumbSpring()
+                        return@setOnTouchListener false
+                    }
+                    val clampedY = dy.coerceIn(-maxTravel, maxTravel)
+                    swipeThumb.translationY = clampedY
+
+                    val downRatio = (clampedY / maxTravel).coerceIn(0f, 1f)
+                    val upRatio = (-clampedY / maxTravel).coerceIn(0f, 1f)
+                    tvSwipeUpHint.alpha = (0.45f + 0.55f * (1f - downRatio)).coerceIn(0.25f, 1f)
+                    tvSwipeDownHint.alpha = (0.45f + 0.55f * (1f - upRatio)).coerceIn(0.25f, 1f)
+
+                    if (clampedY > ScreenMetricsUtil.dp(context, 14f)) {
+                        swipeThumb.setBackgroundResource(R.drawable.bg_btn_decline)
+                        swipeThumb.setImageResource(R.drawable.ic_call_end_24)
+                    } else {
+                        swipeThumb.setBackgroundResource(R.drawable.bg_btn_accept)
+                        swipeThumb.setImageResource(if (lastIsVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)
+                    }
+
+                    val nowCrossed = abs(clampedY) >= triggerDist
+                    if (nowCrossed && !crossedThreshold) {
+                        crossedThreshold = true
+                        callbacks.onHapticTick()
+                    } else if (!nowCrossed && crossedThreshold) {
+                        crossedThreshold = false
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    swipeTrackActive = false
+                    val finalDy = swipeThumb.translationY
+                    val isUp = ev.actionMasked == MotionEvent.ACTION_UP
+                    resetSwipeThumbSpring()
+                    if (isUp && !isInImmunePeriod()) {
+                        if (finalDy <= -triggerDist) {
+                            callbacks.onPrimaryButtonClick()
+                        } else if (finalDy >= triggerDist) {
+                            callbacks.onSecondaryButtonClick()
+                        }
+                    }
+                    true
+                }
+
+                else -> true
+            }
+        }
+    }
+
+    private fun resetSwipeThumbSpring() {
+        swipeThumb.animate().cancel()
+        swipeThumb.animate()
+            .translationY(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(180L)
+            .withEndAction {
+                swipeThumb.setBackgroundResource(R.drawable.bg_btn_accept)
+                swipeThumb.setImageResource(if (lastIsVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)
+                tvSwipeUpHint.alpha = 0.92f
+                tvSwipeDownHint.alpha = 0.92f
+            }
+            .start()
+    }
+
+    private fun desiredBodyWidthPx(style: CapsuleFormStyle, inCall: Boolean): Int {
+        return when (style) {
+            CapsuleFormStyle.CLASSIC_BUTTONS,
+            CapsuleFormStyle.SWIPE_VERTICAL -> context.resources.getDimensionPixelSize(R.dimen.capsule_width)
+            CapsuleFormStyle.BUBBLE_SLIM -> context.resources.getDimensionPixelSize(R.dimen.capsule_b_width)
+            CapsuleFormStyle.HORIZONTAL_BAR -> ScreenMetricsUtil.dp(context, if (inCall) 226f else 188f)
+            CapsuleFormStyle.MINI_FLOATING -> ScreenMetricsUtil.dp(context, 54f)
+        }
+    }
+
     private fun showBubbleForModeB(session: CapsuleSession) {
         bubbleCollapseRunnable?.let { uiHandler.removeCallbacks(it) }
         bubbleView.text = "${session.title}  ·  ${session.subtitle}"
         bubbleView.setTextColor(if (darkTheme) Color.WHITE else Color.rgb(30, 32, 36))
 
-        // 气泡四边统一圆角胶囊形：单独建圆角背景
         val bg = GradientDrawable()
         bg.shape = GradientDrawable.RECTANGLE
         bg.cornerRadius = ScreenMetricsUtil.dp(context, 20f).toFloat()
@@ -332,11 +641,19 @@ class CapsuleView(
         bubbleView.alpha = 1f
     }
 
-    private fun bindAvatar(session: CapsuleSession, redact: Boolean) {
+    private fun bindAvatar(session: CapsuleSession, redact: Boolean, isMini: Boolean) {
         if (redact && !session.isSimulated) {
             ivAvatar.visibility = View.GONE
             return
         }
+        val avatarSizeDp = if (isMini) 18f else 14f
+        val lp = ivAvatar.layoutParams as LinearLayout.LayoutParams
+        val px = ScreenMetricsUtil.dp(context, avatarSizeDp)
+        lp.width = px
+        lp.height = px
+        lp.marginEnd = if (isMini) 0 else ScreenMetricsUtil.dp(context, 2f)
+        ivAvatar.layoutParams = lp
+
         if (session.avatarBitmap != null) {
             ivAvatar.visibility = View.VISIBLE
             ivAvatar.setImageBitmap(session.avatarBitmap)
@@ -346,7 +663,7 @@ class CapsuleView(
                 buildInitialAvatar(
                     session.avatarLabel,
                     session.avatarColor,
-                    ScreenMetricsUtil.dp(context, 14f)
+                    px
                 )
             )
         } else {
@@ -354,39 +671,55 @@ class CapsuleView(
         }
     }
 
-    private fun updatePrimaryButtonUi(isVideo: Boolean) {
-        when (primaryMode) {
-            2 -> {
-                btnPrimary.setImageResource(R.drawable.ic_mic_off_24)
-                btnPrimary.setBackgroundResource(
-                    if (toggleOnState) R.drawable.bg_btn_decline else R.drawable.bg_btn_speaker_off
-                )
-            }
+    private fun updateActionButtonsUi() {
+        if (inCallMode) {
+            // 通话中三键：免提 + 静音 + 挂断
+            btnPrimary.setImageResource(R.drawable.ic_speaker_24)
+            btnPrimary.contentDescription = if (speakerOnState) "关闭免提" else "开启免提"
+            btnPrimary.setBackgroundResource(
+                if (speakerOnState) R.drawable.bg_btn_speaker_on else R.drawable.bg_btn_speaker_off
+            )
 
-            1 -> {
-                btnPrimary.setImageResource(R.drawable.ic_speaker_24)
-                btnPrimary.setBackgroundResource(
-                    if (toggleOnState) R.drawable.bg_btn_speaker_on else R.drawable.bg_btn_speaker_off
-                )
-            }
-
-            else -> {
-                btnPrimary.setImageResource(if (isVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)
-                btnPrimary.setBackgroundResource(R.drawable.bg_btn_accept)
-            }
+            btnMute.setImageResource(R.drawable.ic_mic_off_24)
+            btnMute.contentDescription = if (micMutedState) "取消静音" else "麦克风静音"
+            btnMute.setBackgroundResource(
+                if (micMutedState) R.drawable.bg_btn_decline else R.drawable.bg_btn_speaker_off
+            )
+        } else {
+            btnPrimary.setImageResource(if (lastIsVideo) R.drawable.ic_videocam_24 else R.drawable.ic_call_24)
+            btnPrimary.contentDescription = if (lastIsVideo) "视频接听" else "接听"
+            btnPrimary.setBackgroundResource(R.drawable.bg_btn_accept)
         }
+
+        btnSecondary.setImageResource(R.drawable.ic_call_end_24)
+        btnSecondary.contentDescription = if (inCallMode) "挂断通话" else "拒接"
+        btnSecondary.setBackgroundResource(R.drawable.bg_btn_decline)
+    }
+
+    fun setInCallToggleStates(speakerOn: Boolean, micMuted: Boolean) {
+        speakerOnState = speakerOn
+        micMutedState = micMuted
+        updateActionButtonsUi()
     }
 
     fun setToggleVisualState(on: Boolean) {
-        toggleOnState = on
-        updatePrimaryButtonUi(isVideo = false)
+        speakerOnState = on
+        updateActionButtonsUi()
     }
 
-    fun currentPrimaryMode(): Int = primaryMode
+    fun currentPrimaryMode(): Int = if (inCallMode) 1 else 0
 
     fun primaryCenterOffsetInView(): Float {
+        if (currentFormStyle == CapsuleFormStyle.HORIZONTAL_BAR) {
+            val h = if (body.height > 0) body.height else ScreenMetricsUtil.dp(context, 62f)
+            return body.top + h / 2f
+        }
+        if (swipeTrackContainer.visibility == View.VISIBLE) {
+            val h = if (swipeTrackContainer.height > 0) swipeTrackContainer.height else ScreenMetricsUtil.dp(context, 146f)
+            return body.top + swipeTrackContainer.top + h / 2f
+        }
         val h = if (btnPrimary.height > 0) btnPrimary.height else ScreenMetricsUtil.dp(context, 50f)
-        return body.top + btnPrimary.top + h / 2f
+        return body.top + actionsContainer.top + btnPrimary.top + h / 2f
     }
 
     fun capsuleBodyWidthPx(): Int = body.layoutParams.width
@@ -453,7 +786,6 @@ class CapsuleView(
         paint.textAlign = Paint.Align.CENTER
         val yOffset = s / 2f - (paint.descent() + paint.ascent()) / 2f
         canvas.drawText(label.take(1), s / 2f, yOffset, paint)
-        // 细白外环增强精致感
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = s * 0.045f
         paint.color = Color.argb(120, 255, 255, 255)
@@ -467,7 +799,7 @@ class CapsuleView(
         btn.scaleY = 1f
     }
 
-    private fun setupActionButton(btn: ImageButton, isPrimary: Boolean) {
+    private fun setupActionButton(btn: ImageButton, onClick: () -> Unit) {
         var pressedInside = false
         btn.setOnTouchListener { v, event ->
             when (event.actionMasked) {
@@ -499,7 +831,7 @@ class CapsuleView(
                     resetButtonVisual(v as ImageButton)
                     if (shouldFire) {
                         v.performClick()
-                        if (isPrimary) callbacks.onPrimaryButtonClick() else callbacks.onSecondaryButtonClick()
+                        onClick()
                     }
                     true
                 }
@@ -519,10 +851,17 @@ class CapsuleView(
         return SystemClock.elapsedRealtime() - shownAtElapsedMs < immuneDurationMs
     }
 
+    private fun isTouchInsideSwipeTrack(rawX: Float, rawY: Float): Boolean {
+        if (swipeTrackContainer.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        swipeTrackContainer.getLocationOnScreen(loc)
+        return rawX >= loc[0] && rawX <= loc[0] + swipeTrackContainer.width &&
+            rawY >= loc[1] && rawY <= loc[1] + swipeTrackContainer.height
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             if (!isTouchInsideInteractiveContent(ev.rawX, ev.rawY)) {
-                // Mode B 窗口比胶囊主体宽（容纳外伸气泡），透明空白区不消费手势也不锁位置，交还底层 App
                 pressLockHeld = false
                 return false
             }
@@ -530,9 +869,6 @@ class CapsuleView(
             callbacks.onTouchLockChanged(true)
             if (currentMode == CapsuleMaterialMode.LIQUID) playLiquidShimmer()
         } else if (!pressLockHeld) {
-            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                return false
-            }
             return false
         }
 
@@ -544,6 +880,7 @@ class CapsuleView(
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             cancelLongPressTimer()
             touchMode = TouchMode.NONE
+            swipeTrackActive = false
         }
         return handled
     }
@@ -574,7 +911,9 @@ class CapsuleView(
                 lastRawY = ev.rawY
                 touchMode = TouchMode.NONE
                 cancelLongPressTimer()
-                uiHandler.postDelayed(longPressRunnable, 350L)
+                if (!isTouchInsideSwipeTrack(ev.rawX, ev.rawY)) {
+                    uiHandler.postDelayed(longPressRunnable, 350L)
+                }
                 return false
             }
 
@@ -585,11 +924,15 @@ class CapsuleView(
 
                 if (outwardDx > ScreenMetricsUtil.dp(context, 10f) && outwardDx > abs(dy) * 1.15f) {
                     cancelLongPressTimer()
+                    swipeTrackActive = false
                     touchMode = TouchMode.SWIPE_OUT
                     callbacks.onHapticTick()
                     return true
                 }
-                if (abs(dy) > ScreenMetricsUtil.dp(context, 16f) && abs(dy) > abs(dx) * 1.4f) {
+                // 在纵向滑轨区上滑/下滑用于接听/拒接，绝不劫持为 DRAG_Y
+                if (!swipeTrackActive && !isTouchInsideSwipeTrack(downRawX, downRawY) &&
+                    abs(dy) > ScreenMetricsUtil.dp(context, 16f) && abs(dy) > abs(dx) * 1.4f
+                ) {
                     cancelLongPressTimer()
                     touchMode = TouchMode.DRAG_Y
                     callbacks.onHapticTick()
@@ -681,7 +1024,9 @@ class CapsuleView(
         bubbleCollapseRunnable = null
         bubbleView.animate().cancel()
         btnPrimary.animate().cancel()
+        btnMute.animate().cancel()
         btnSecondary.animate().cancel()
+        swipeThumb.animate().cancel()
         super.onDetachedFromWindow()
     }
 }

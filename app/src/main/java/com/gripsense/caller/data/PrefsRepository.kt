@@ -74,9 +74,25 @@ class PrefsRepository(context: Context) {
         }
 
     var layoutModeB: Boolean
-        get() = prefs.getBoolean(KEY_LAYOUT_B, false)
+        get() = capsuleFormStyle == com.gripsense.caller.overlay.CapsuleFormStyle.BUBBLE_SLIM
         set(value) {
-            prefs.edit().putBoolean(KEY_LAYOUT_B, value).apply()
+            capsuleFormStyle = if (value) {
+                com.gripsense.caller.overlay.CapsuleFormStyle.BUBBLE_SLIM
+            } else {
+                com.gripsense.caller.overlay.CapsuleFormStyle.CLASSIC_BUTTONS
+            }
+        }
+
+    var capsuleFormStyle: com.gripsense.caller.overlay.CapsuleFormStyle
+        get() = com.gripsense.caller.overlay.CapsuleFormStyle.fromPref(
+            prefs.getString(KEY_CAPSULE_FORM_STYLE, null),
+            legacyLayoutModeB = prefs.getBoolean(KEY_LAYOUT_B, false)
+        )
+        set(value) {
+            prefs.edit()
+                .putString(KEY_CAPSULE_FORM_STYLE, value.prefValue)
+                .putBoolean(KEY_LAYOUT_B, value == com.gripsense.caller.overlay.CapsuleFormStyle.BUBBLE_SLIM)
+                .apply()
         }
 
     var privacyRedactEnabled: Boolean
@@ -349,6 +365,7 @@ class PrefsRepository(context: Context) {
         private const val KEY_HAND_MODEL_MODE = "hand_model_mode"
         private const val KEY_FOLLOW_FINGER = "follow_finger_demo"
         private const val KEY_LAYOUT_B = "layout_mode_b"
+        private const val KEY_CAPSULE_FORM_STYLE = "capsule_form_style"
         private const val KEY_PRIVACY_REDACT = "privacy_redact_enabled"
         private const val KEY_BT_MIC_MODE = "bt_mic_mute_mode"
         private const val KEY_TELEMETRY = "telemetry_enabled"
