@@ -76,6 +76,18 @@ class CallNotificationParser(private val context: Context) {
         val actions = n.actions ?: return null
         if (actions.size < 2) return null
         if (isOngoingText(n)) return null
+        val hint = "${extractExtraText(n, Notification.EXTRA_TITLE)} ${extractExtraText(n, Notification.EXTRA_TEXT)}"
+        val titles = actions.mapNotNull { it.title?.toString() }
+        if (CallActionClassifier.shouldSuppressFallbackAccept(
+                actionTitles = titles,
+                hintText = hint,
+                hasExplicitAccept = hasExplicitAcceptAction(n),
+                isOngoingEvent = (n.flags and Notification.FLAG_ONGOING_EVENT) != 0,
+                hasFullScreenIntent = n.fullScreenIntent != null
+            )
+        ) {
+            return null
+        }
         if (!isCarrierPackage(pkg) && n.category != Notification.CATEGORY_CALL && n.fullScreenIntent == null) return null
         return if (isCallStyleNotification(n)) {
             actions.lastOrNull { it.actionIntent != null }
@@ -108,6 +120,39 @@ class CallNotificationParser(private val context: Context) {
             callStyleExtraIntent(n, Notification.EXTRA_HANG_UP_INTENT)?.let { return it }
         }
         return (findDeclineAction(n) ?: fallbackCarrierDeclineAction(n, pkg, resolvedAcceptAction))?.actionIntent
+    }
+
+    /**
+     * 通话中三键面板专用的挂断 PendingIntent：
+     * 优先 EXTRA_HANG_UP_INTENT，其次明确「挂断/结束通话/hang up」文字按钮；
+     * 只有在已判定为通话中通知时才退回 EXTRA_DECLINE_INTENT，绝不按位置猜「静音/免提」按钮当挂断。
+     * 返回 null 时调用方应保留原有可用的挂断 PI。
+     */
+    fun resolveHangUpIntent(n: Notification, pkg: String): PendingIntent? {
+        if (Build.VERSION.SDK_INT >= 31) {
+            callStyleExtraIntent(n, Notification.EXTRA_HANG_UP_INTENT)?.let { return it }
+        }
+        findHangUpAction(n)?.actionIntent?.let { return it }
+        if (isOngoingInCallOnly(n, pkg) ||
+            (n.category == Notification.CATEGORY_CALL && n.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        ) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                callStyleExtraIntent(n, Notification.EXTRA_DECLINE_INTENT)?.let { return it }
+            }
+            findDeclineAction(n)?.actionIntent?.let { return it }
+        }
+        return null
+    }
+
+    fun hasExplicitAcceptAction(n: Notification): Boolean {
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (callStyleExtraIntent(n, Notification.EXTRA_ANSWER_INTENT) != null) return true
+        }
+        return findAcceptAction(n) != null
+    }
+
+    fun findHangUpAction(n: Notification): Notification.Action? {
+        return n.actions?.firstOrNull { CallActionClassifier.hasHangUpKeyword(it.title) }
     }
 
     companion object {
@@ -400,9 +445,9 @@ class CallNotificationParser(private val context: Context) {
     }
 
     private fun actionTitleMatches(title: CharSequence?, keywords: List<String>): Boolean {
+        if (keywords == ACCEPT_KEYWORDS) return CallActionClassifier.hasAcceptKeyword(title)
         val t = title?.toString()?.trim()?.lowercase() ?: return false
         if (t.isEmpty()) return false
-        if (keywords == ACCEPT_KEYWORDS && (t.contains("不接") || t.contains("拒") || t.contains("decline"))) return false
         return keywords.any { t.contains(it.lowercase()) }
     }
 

@@ -30,6 +30,36 @@ class ActiveCallStack {
         items.values.firstOrNull { it.notificationKey == notificationKey }
     }
 
+    fun findBySessionId(sessionId: String): CapsuleSession? = synchronized(lock) {
+        items.values.firstOrNull { it.sessionId == sessionId }
+    }
+
+    /**
+     * 查找同一路通话对应的通话中（三键态）会话：
+     * 先按通知 key 精确匹配，再退到同通知 key 的非通话中会话，最后按同包/运营商通话域匹配已有三键会话。
+     * 避免 Telecom 接听后更换通知 key 时产生「三键会话 + 响铃会话」双份叠加或互相覆盖。
+     */
+    fun findInCallByKeyOrPackage(
+        notificationKey: String?,
+        packageName: String?,
+        isCarrierPackageHint: Boolean = false
+    ): CapsuleSession? = synchronized(lock) {
+        val all = items.values
+        if (notificationKey != null) {
+            all.firstOrNull { it.isSecondaryInCall && it.notificationKey == notificationKey }?.let { return@synchronized it }
+        }
+        if (packageName.isNullOrBlank()) return@synchronized null
+        all.firstOrNull {
+            it.isSecondaryInCall && !it.isSimulated &&
+                (it.packageName == packageName || (isCarrierPackageHint && it.isCarrierCall))
+        }
+    }
+
+    fun activeInCallSessions(): List<CapsuleSession> = synchronized(lock) {
+        items.values.filter { it.isSecondaryInCall && !it.collapsedBySwipe }
+            .sortedByDescending { it.timestampMs }
+    }
+
     fun removeById(id: String): CapsuleSession? = synchronized(lock) {
         val key = items.entries.firstOrNull { it.key == id || it.value.sessionId == id }?.key
             ?: return null
