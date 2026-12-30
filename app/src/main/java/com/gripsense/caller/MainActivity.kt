@@ -2055,10 +2055,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle("发现新版本 v${displayVersion(update)}")
             .setMessage(message)
             .setPositiveButton("下载并安装") { _, _ -> requestUpdateDownload(update) }
+            .setNeutralButton("浏览器下载") { _, _ -> openWeb(CloudUrls.DIRECT_DL_URL) }
             .setNegativeButton("稍后", null)
-        if (update.htmlUrl.isNotBlank()) {
-            builder.setNeutralButton("打开发布页") { _, _ -> openWeb(update.htmlUrl) }
-        }
         builder.show()
     }
 
@@ -2288,7 +2286,8 @@ class MainActivity : AppCompatActivity() {
                     if (showAsManual) {
                         showAnnouncementList(items, fromCache = false, note = null)
                     } else {
-                        val unseen = items.filter { it.id !in prefs.seenAnnouncementIds }
+                        val vc = currentVersionCode()
+                        val unseen = items.filter { it.id !in prefs.seenAnnouncementIds && it.appliesToVersion(vc) }
                         if (unseen.isNotEmpty()) showAutoAnnouncements(unseen)
                     }
                 }
@@ -2306,7 +2305,8 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
                     } else if (cached.isNotEmpty()) {
-                        val unseen = cached.filter { it.id !in prefs.seenAnnouncementIds }
+                        val vc = currentVersionCode()
+                        val unseen = cached.filter { it.id !in prefs.seenAnnouncementIds && it.appliesToVersion(vc) }
                         if (unseen.isNotEmpty()) showAutoAnnouncements(unseen)
                     }
                 }

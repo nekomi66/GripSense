@@ -81,8 +81,18 @@ data class Announcement(
     val linkLabel: String? = null,
     val publishedAt: String = "",
     val expiresAt: String = "",
-    val pinned: Boolean = false
-)
+    val pinned: Boolean = false,
+    val minVersionCode: Long = 0L,
+    val maxVersionCode: Long = 0L
+) {
+    /** 当前版本是否适用该公告（用于自动弹窗过滤，避免已更新到最新版仍被旧升级公告打扰）。 */
+    fun appliesToVersion(currentVersionCode: Long): Boolean {
+        if (currentVersionCode <= 0L) return true
+        if (minVersionCode > 0L && currentVersionCode < minVersionCode) return false
+        if (maxVersionCode > 0L && currentVersionCode > maxVersionCode) return false
+        return true
+    }
+}
 
 data class AnnouncementPayload(
     val items: List<Announcement>,
@@ -106,6 +116,7 @@ internal object CloudUrls {
 
     // Cloudflare reverse proxies (custom domain first, then the workers.dev fallback).
     const val PROXY_BASE = "https://gripsense.7319520.xyz"
+    const val DIRECT_DL_URL = "$PROXY_BASE/dl"
     const val PROXY_WORKERS_BASE = "https://gripsense-proxy.1258995808.workers.dev"
     val PROXY_BASES = listOf(PROXY_BASE, PROXY_WORKERS_BASE)
 

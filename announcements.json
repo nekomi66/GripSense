@@ -9,7 +9,8 @@
       "linkLabel": "立即下载 v2.25.2",
       "publishedAt": "2026-12-30",
       "expiresAt": "2027-06-30",
-      "pinned": true
+      "pinned": true,
+      "maxVersionCode": 48
     },
     {
       "id": "2026-12-29-v224-major-release",
@@ -20,7 +21,8 @@
       "linkLabel": "立即查看 v2.24.0",
       "publishedAt": "2026-12-29",
       "expiresAt": "2027-06-30",
-      "pinned": true
+      "pinned": true,
+      "maxVersionCode": 45
     },
     {
       "id": "2026-12-28-privacy-first",

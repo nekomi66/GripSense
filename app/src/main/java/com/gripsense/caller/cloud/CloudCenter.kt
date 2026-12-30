@@ -254,7 +254,9 @@ object CloudCenter {
                     linkLabel = o.optStringSafe("linkLabel").takeIf { it.isNotBlank() },
                     publishedAt = o.optStringSafe("publishedAt"),
                     expiresAt = expires,
-                    pinned = o.optBoolean("pinned", false)
+                    pinned = o.optBoolean("pinned", false),
+                    minVersionCode = o.optLong("minVersionCode", 0L),
+                    maxVersionCode = o.optLong("maxVersionCode", 0L)
                 )
             )
         }
