@@ -158,12 +158,12 @@ class CalibrationWizardActivity : AppCompatActivity() {
                             val res = activeCapture.buildResult()
                             if (res != null) {
                                 leftResults[sceneIndex] = res
-                                val nextStage = if (!advancedMode && rightResults[sceneIndex] != null) {
-                                    Stage.VERIFY
+                                if (!advancedMode) {
+                                    // 普通校准：录完左手不自动跳转，等待用户换好右手后手动点击「下一步」
+                                    handler.post { if (!exited) renderUi() }
                                 } else {
-                                    Stage.RIGHT
+                                    scheduleAutoNext(Stage.RIGHT, sceneIndex, 950L)
                                 }
-                                scheduleAutoNext(nextStage, sceneIndex, 950L)
                             } else {
                                 Toast.makeText(
                                     this@CalibrationWizardActivity,
@@ -246,7 +246,7 @@ class CalibrationWizardActivity : AppCompatActivity() {
                 CalibScene(
                     name = "日常自然竖握",
                     shortTag = "日常竖握",
-                    leftTip = "请用【左手】像平时单手刷手机那样自然拿着（屏幕斜对着自己，手指放哪都行，不用刻意摆角度）。\n握稳不动后系统会自动采集，进度条满了自动进入下一步。",
+                    leftTip = "请用【左手】像平时单手刷手机那样自然拿着（屏幕斜对着自己，手指放哪都行，不用刻意摆角度）。\n握稳不动后系统会自动采集，进度条满后点击「下一步」再开始录右手。",
                     rightTip = "左手模板已经记好了！现在请换到【右手】，像平时右手单手拿着手机那样自然握稳（不需要夸张地歪手机）。\n进度满后自动进入验证。",
                     allowLying = false
                 )
@@ -471,6 +471,12 @@ class CalibrationWizardActivity : AppCompatActivity() {
     private fun onFinishButton() {
         when (stage) {
             Stage.INTRO -> enterStage(Stage.LEFT, targetSceneIndex = 0, clearResult = true)
+            Stage.LEFT -> {
+                if (!advancedMode && leftResults[sceneIndex] != null) {
+                    val nextStage = if (rightResults[sceneIndex] != null) Stage.VERIFY else Stage.RIGHT
+                    enterStage(nextStage, targetSceneIndex = sceneIndex, clearResult = false)
+                }
+            }
             Stage.VERIFY -> saveAndReturn()
             else -> Unit
         }
@@ -574,10 +580,10 @@ class CalibrationWizardActivity : AppCompatActivity() {
                     btnFinish.text = "开始高级校准"
                 } else {
                     tvTitle.text = "左右手握姿校准（只需两步）"
-                    tvCountdown.text = "约 10 秒完成 · 不用滑屏 · 当场验证准不准"
+                    tvCountdown.text = "约 10 秒完成 · 录完左手点击「下一步」再录右手"
                     tvInstruction.text = "为什么要校准一次？每个人的左手、右手拿手机时的机身倾角不同，先让 App 记住你本人的两种握姿，之后不摸屏幕也能准确识别。\n\n" +
                         "怎么做（就两步）：\n" +
-                        "1. 用【左手】像平时刷手机一样自然拿稳手机，放稳后自动采集 2 秒；\n" +
+                        "1. 用【左手】像平时刷手机一样自然拿稳手机，采满后点击「下一步」；\n" +
                         "2. 换【右手】自然拿稳手机，自动采集 2 秒；\n" +
                         "3. 当场分别用左手、右手拿着试试（手指不用点屏幕），准了再点保存。"
                     btnFinish.text = "开始校准"
@@ -595,32 +601,49 @@ class CalibrationWizardActivity : AppCompatActivity() {
             Stage.LEFT -> {
                 val c = activeCapture
                 val sc = currentScene()
-                tvTitle.text = if (advancedMode) {
-                    "第 $currentStepNumber/$totalSteps 步 · 左手（${sc.shortTag}）"
-                } else {
-                    "第 1 步：用【左手】自然握稳"
-                }
-                tvCountdown.text = if (advancedMode) {
-                    "${sc.name} · 稳住自动采样"
-                } else {
-                    "进度只按「机身稳住的时长」累计 · 永不超时强跳"
-                }
-                tvInstruction.text = sc.leftTip
-                tvPadHint.text = c.statusText()
-                val pct = (c.progress * 100).toInt()
-                tvCounter.text = "左手采集进度 $pct%"
-                tvCounter.setTextColor(ContextCompat.getColor(this, R.color.brand_green))
-                progress.progress = (c.progress * 1000).toInt()
-                tvResult.visibility = View.GONE
-                btnLeft.visibility = View.VISIBLE
-                btnLeft.text = "重录本步"
-                if (canSkipCurrentScene()) {
-                    btnMid.visibility = View.VISIBLE
-                    btnMid.text = "跳过此场景"
-                } else {
+                val leftDoneWaitingNext = !advancedMode && c.state == GripPoseCapture.State.DONE && leftResults[sceneIndex] != null
+                if (leftDoneWaitingNext) {
+                    tvTitle.text = "第 1 步完成：左手已录入 ✓"
+                    tvCountdown.text = "请换到【右手】拿好手机，准备好后点「下一步」"
+                    tvInstruction.text = "左手模板已记好了！不用着急，请先从容换到【右手】自然握持手机，确认拿稳后再点击下方「下一步」开始录入右手。"
+                    tvPadHint.text = "✓ 左手采集已完成\n换好右手后点击「下一步」"
+                    tvCounter.text = "左手采集完成 100%"
+                    tvCounter.setTextColor(ContextCompat.getColor(this, R.color.brand_green))
+                    progress.progress = 1000
+                    tvResult.visibility = View.GONE
+                    btnLeft.visibility = View.VISIBLE
+                    btnLeft.text = "重录左手"
                     btnMid.visibility = View.GONE
+                    btnFinish.visibility = View.VISIBLE
+                    btnFinish.text = if (rightResults[sceneIndex] != null) "下一步" else "下一步"
+                } else {
+                    tvTitle.text = if (advancedMode) {
+                        "第 $currentStepNumber/$totalSteps 步 · 左手（${sc.shortTag}）"
+                    } else {
+                        "第 1 步：用【左手】自然握稳"
+                    }
+                    tvCountdown.text = if (advancedMode) {
+                        "${sc.name} · 稳住自动采样"
+                    } else {
+                        "进度只按「机身稳住的时长」累计 · 永不超时强跳"
+                    }
+                    tvInstruction.text = sc.leftTip
+                    tvPadHint.text = c.statusText()
+                    val pct = (c.progress * 100).toInt()
+                    tvCounter.text = "左手采集进度 $pct%"
+                    tvCounter.setTextColor(ContextCompat.getColor(this, R.color.brand_green))
+                    progress.progress = (c.progress * 1000).toInt()
+                    tvResult.visibility = View.GONE
+                    btnLeft.visibility = View.VISIBLE
+                    btnLeft.text = "重录本步"
+                    if (canSkipCurrentScene()) {
+                        btnMid.visibility = View.VISIBLE
+                        btnMid.text = "跳过此场景"
+                    } else {
+                        btnMid.visibility = View.GONE
+                    }
+                    btnFinish.visibility = View.GONE
                 }
-                btnFinish.visibility = View.GONE
             }
 
             Stage.RIGHT -> {

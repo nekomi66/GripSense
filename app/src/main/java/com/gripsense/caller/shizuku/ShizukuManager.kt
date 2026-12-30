@@ -768,16 +768,9 @@ object ShizukuManager {
                 failedItems.add("电池白名单")
             }
 
-            if (enableVoipAccessibilitySilent(context)) {
-                succeeded++
-            } else {
-                failed++
-                failedItems.add("无障碍辅助")
-            }
-
             when {
                 failed == 0 ->
-                    "已通过 Shizuku 静默授予：电话/接听挂断/通讯录${if (android.os.Build.VERSION.SDK_INT >= 33) "/通知" else ""}权限、悬浮窗、通知监听、电池白名单与无障碍辅助"
+                    "已通过 Shizuku 静默授予：电话/接听挂断/通讯录${if (android.os.Build.VERSION.SDK_INT >= 33) "/通知" else ""}权限、悬浮窗、通知监听与电池白名单（实验无障碍默认不开启）"
                 criticalFailed == 0 ->
                     "核心权限已静默授予（成功 $succeeded 项，非关键项跳过 $failed 项：${failedItems.take(3).joinToString(", ")}）"
                 else ->

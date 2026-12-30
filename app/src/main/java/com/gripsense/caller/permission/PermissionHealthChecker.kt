@@ -168,7 +168,7 @@ object PermissionHealthChecker {
                 when {
                     a11yConnected -> "已连接运行中 · 微信等 VoIP 来电点接听/挂断可自动识别屏幕按钮（Shizuku 已守护）"
                     a11yEnabled -> "系统已开启 · 等待无障碍服务连接"
-                    else -> "未开启（可选）· 仅在微信语音/视频等无原生接听接口时使用，支持 Shizuku 一键激活"
+                    else -> "默认不开启（可选）· 即使 Shizuku 一键补齐也不会自动开启；需用微信辅助接听时可手动点此开启"
                 },
                 if (a11yConnected) LEVEL_OK else LEVEL_INFO,
                 if (a11yConnected) "管理" else "去开启"

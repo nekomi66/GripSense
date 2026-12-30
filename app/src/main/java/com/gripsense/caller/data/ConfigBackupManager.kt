@@ -72,6 +72,8 @@ object ConfigBackupManager {
             put("voipWechatEnabled", prefs.voipWechatEnabled)
             put("cloneAppSupportEnabled", prefs.cloneAppSupportEnabled)
             put("voipAccessibilityAssistEnabled", prefs.voipAccessibilityAssistEnabled)
+            put("autoUpdateCheckEnabled", prefs.autoUpdateCheckEnabled)
+            put("autoUpdateIntervalMinutes", prefs.autoUpdateIntervalMinutes)
             put("leftHotYRatio", prefs.hotYRatio(HandSide.LEFT).toDouble())
             put("rightHotYRatio", prefs.hotYRatio(HandSide.RIGHT).toDouble())
             val blArr = JSONArray()
@@ -191,6 +193,14 @@ object ConfigBackupManager {
             }
             if (settingsObj.has("voipAccessibilityAssistEnabled")) {
                 prefs.voipAccessibilityAssistEnabled = settingsObj.optBoolean("voipAccessibilityAssistEnabled", false)
+                restoredCount++
+            }
+            if (settingsObj.has("autoUpdateCheckEnabled")) {
+                prefs.autoUpdateCheckEnabled = settingsObj.optBoolean("autoUpdateCheckEnabled", true)
+                restoredCount++
+            }
+            if (settingsObj.has("autoUpdateIntervalMinutes")) {
+                prefs.autoUpdateIntervalMinutes = settingsObj.optInt("autoUpdateIntervalMinutes", PrefsRepository.DEFAULT_AUTO_UPDATE_INTERVAL_MINUTES)
                 restoredCount++
             }
             if (settingsObj.has("leftHotYRatio")) {

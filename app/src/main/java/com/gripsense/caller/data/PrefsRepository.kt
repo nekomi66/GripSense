@@ -168,21 +168,21 @@ class PrefsRepository(context: Context) {
             prefs.edit().putBoolean(KEY_AUTO_AVOID_CAMERA, value).apply()
         }
 
-    /** 实验功能：微信/第三方 VoIP 语音与视频来电联动（关闭后仅接管系统电话） */
+    /** 实验功能：微信/第三方 VoIP 语音与视频来电联动（默认关闭，需手动开启；关闭时仅接管系统电话） */
     var voipWechatEnabled: Boolean
-        get() = prefs.getBoolean(KEY_VOIP_WECHAT_ENABLED, true)
+        get() = prefs.getBoolean(KEY_VOIP_WECHAT_ENABLED, false)
         set(value) {
             prefs.edit().putBoolean(KEY_VOIP_WECHAT_ENABLED, value).apply()
         }
 
-    /** 实验功能：微信/应用分身来电识别 */
+    /** 实验功能：微信/应用分身来电识别（默认关闭，需手动开启） */
     var cloneAppSupportEnabled: Boolean
-        get() = prefs.getBoolean(KEY_CLONE_APP_SUPPORT_ENABLED, true)
+        get() = prefs.getBoolean(KEY_CLONE_APP_SUPPORT_ENABLED, false)
         set(value) {
             prefs.edit().putBoolean(KEY_CLONE_APP_SUPPORT_ENABLED, value).apply()
         }
 
-    /** 实验功能：微信/VoIP 无障碍自动识别屏幕按钮接听/挂断 */
+    /** 实验功能：微信/VoIP 无障碍自动识别屏幕按钮接听/挂断（默认关闭，即使 Shizuku 一键补齐也不自动开启） */
     var voipAccessibilityAssistEnabled: Boolean
         get() = prefs.getBoolean(KEY_VOIP_A11Y_ASSIST_ENABLED, false)
         set(value) {
@@ -297,6 +297,23 @@ class PrefsRepository(context: Context) {
         }
 
     // ==================== 云端更新与公告 ====================
+
+    /** 是否开启自动检查更新（默认开启）。 */
+    var autoUpdateCheckEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPDATE_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_UPDATE_ENABLED, value).apply()
+        }
+
+    /** 自动检查更新间隔（分钟），默认 30 分钟，最低 30 分钟。 */
+    var autoUpdateIntervalMinutes: Int
+        get() = prefs.getInt(KEY_AUTO_UPDATE_INTERVAL_MINUTES, DEFAULT_AUTO_UPDATE_INTERVAL_MINUTES)
+            .coerceAtLeast(MIN_AUTO_UPDATE_INTERVAL_MINUTES)
+        set(value) {
+            prefs.edit()
+                .putInt(KEY_AUTO_UPDATE_INTERVAL_MINUTES, value.coerceAtLeast(MIN_AUTO_UPDATE_INTERVAL_MINUTES))
+                .apply()
+        }
 
     /** 上次成功/尝试检查更新的时间（毫秒）。 */
     var lastUpdateCheckAt: Long
@@ -457,6 +474,10 @@ class PrefsRepository(context: Context) {
         private const val KEY_ALGO_MODEL_VERSION = "algo_model_version"
         private const val CURRENT_ALGO_MODEL_VERSION = 9
         private const val DEFAULT_HOT_Y_RATIO = 0.62f
+        private const val KEY_AUTO_UPDATE_ENABLED = "auto_update_check_enabled"
+        private const val KEY_AUTO_UPDATE_INTERVAL_MINUTES = "auto_update_interval_minutes"
+        const val MIN_AUTO_UPDATE_INTERVAL_MINUTES = 30
+        const val DEFAULT_AUTO_UPDATE_INTERVAL_MINUTES = 30
         private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
         private const val KEY_CACHED_UPDATE = "cached_update_json"
         private const val KEY_SEEN_ANNOUNCEMENTS = "seen_announcement_ids"

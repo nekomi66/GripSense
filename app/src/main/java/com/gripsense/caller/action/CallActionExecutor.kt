@@ -87,8 +87,8 @@ class CallActionExecutor(private val context: Context) {
                             ) { clicked ->
                                 onVoipAccessibilityResult?.invoke(session.sessionId, true, clicked)
                             }
-                            val launched = launchVoipAppUi(session)
-                            StepAttempt(step, "唤起 ${session.sourceLabel} 并无障碍识别接听键", armed && launched)
+                            launchVoipAppUi(session)
+                            StepAttempt(step, "唤起 ${session.sourceLabel} 并无障碍识别接听键", armed)
                         } else {
                             StepAttempt(step, "未开启无障碍辅助接听（${session.sourceLabel} 无原生接听接口）", false)
                         }
@@ -163,8 +163,8 @@ class CallActionExecutor(private val context: Context) {
                             ) { clicked ->
                                 onVoipAccessibilityResult?.invoke(session.sessionId, false, clicked)
                             }
-                            val launched = launchVoipAppUi(session)
-                            StepAttempt(step, "唤起 ${session.sourceLabel} 并无障碍识别挂断键", armed && launched)
+                            launchVoipAppUi(session)
+                            StepAttempt(step, "唤起 ${session.sourceLabel} 并无障碍识别挂断键", armed)
                         } else {
                             val ok = ShizukuManager.isReady() && ShizukuManager.sendKeyEvent(KEYCODE_ENDCALL)
                             StepAttempt(step, "Shizuku 注入结束通话键(6)", ok)
@@ -184,12 +184,23 @@ class CallActionExecutor(private val context: Context) {
 
     fun launchVoipAppUi(session: CapsuleSession): Boolean {
         if (sendPendingIntentWithOptions(session.contentIntent)) return true
+        // 分身应用不能通过主空间包名拉起，避免误打开主微信
+        if (session.isClone) return false
         val pkg = session.packageName
         if (pkg.isBlank()) return false
         return try {
             val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
-            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            intent.addFlags(
+                android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            )
+            val opts = buildStartOptionsBundle()
+            if (opts != null) {
+                context.startActivity(intent, opts)
+            } else {
+                context.startActivity(intent)
+            }
             true
         } catch (_: Throwable) {
             false

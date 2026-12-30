@@ -82,48 +82,61 @@ class VoipCallAccessibilityService : AccessibilityService() {
     }
 
     private fun tryPerformPendingAction(req: PendingAction): Boolean {
-        val roots = ArrayList<AccessibilityNodeInfo>()
+        val primaryRoots = ArrayList<AccessibilityNodeInfo>()
+        val secondaryRoots = ArrayList<AccessibilityNodeInfo>()
         try {
             val winList = windows
             if (winList != null) {
                 for (w in winList) {
                     val root = try { w.root } catch (_: Throwable) { null } ?: continue
                     val rootPkg = root.packageName?.toString().orEmpty()
-                    if (req.targetPackage.isBlank() || rootPkg == req.targetPackage) {
-                        roots.add(root)
-                    } else {
-                        safeRecycle(root)
+                    when {
+                        req.targetPackage.isBlank() || rootPkg == req.targetPackage -> primaryRoots.add(root)
+                        rootPkg == "com.android.systemui" -> secondaryRoots.add(root)
+                        else -> safeRecycle(root)
                     }
                 }
             }
         } catch (_: Throwable) {
         }
-        if (roots.isEmpty()) {
+        if (primaryRoots.isEmpty()) {
             val active = try { rootInActiveWindow } catch (_: Throwable) { null }
             if (active != null) {
                 val rootPkg = active.packageName?.toString().orEmpty()
-                if (req.targetPackage.isBlank() || rootPkg == req.targetPackage) {
-                    roots.add(active)
-                } else {
-                    safeRecycle(active)
+                when {
+                    req.targetPackage.isBlank() || rootPkg == req.targetPackage -> primaryRoots.add(active)
+                    rootPkg == "com.android.systemui" -> secondaryRoots.add(active)
+                    else -> safeRecycle(active)
                 }
             }
         }
 
         var clicked = false
         try {
-            for (root in roots) {
-                val target = findMatchingButton(root, req.isAnswer)
+            for (root in primaryRoots) {
+                val target = findMatchingButton(root, req.isAnswer, strictExactOnly = false)
                 if (target != null) {
                     clicked = clickNodeOrParent(target)
                     safeRecycle(target)
                     if (clicked) break
                 }
             }
+            if (!clicked) {
+                // 兼容悬浮通知横幅挂在 SystemUI 窗口下的场景（仅使用精确通话按钮关键词，防止误点系统栏其他按钮）
+                for (root in secondaryRoots) {
+                    val target = findMatchingButton(root, req.isAnswer, strictExactOnly = true)
+                    if (target != null) {
+                        clicked = clickNodeOrParent(target)
+                        safeRecycle(target)
+                        if (clicked) break
+                    }
+                }
+            }
         } catch (t: Throwable) {
             Log.w(App.TAG, "VoipCallAccessibilityService scan error: ${t.message}")
         } finally {
-            for (r in roots) safeRecycle(r)
+            for (r in primaryRoots) safeRecycle(r)
+            for (r in secondaryRoots) safeRecycle(r)
         }
 
         if (clicked) {
@@ -147,34 +160,44 @@ class VoipCallAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun findMatchingButton(root: AccessibilityNodeInfo, isAnswer: Boolean): AccessibilityNodeInfo? {
+    @Suppress("DEPRECATION")
+    private fun findMatchingButton(
+        root: AccessibilityNodeInfo,
+        isAnswer: Boolean,
+        strictExactOnly: Boolean
+    ): AccessibilityNodeInfo? {
         val keywords = if (isAnswer) ANSWER_KEYWORDS else DECLINE_KEYWORDS
         val excludeKeywords = if (isAnswer) ANSWER_EXCLUDES else DECLINE_EXCLUDES
+        val idHints = if (isAnswer) ANSWER_ID_HINTS else DECLINE_ID_HINTS
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(AccessibilityNodeInfo.obtain(root))
 
         var fallbackMatch: AccessibilityNodeInfo? = null
         var visited = 0
         try {
-            while (queue.isNotEmpty() && visited < 220) {
+            while (queue.isNotEmpty() && visited < 260) {
                 val node = queue.removeFirst()
                 visited++
                 val text = node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val resId = node.viewIdResourceName?.lowercase().orEmpty()
                 val combined = "$text $desc".trim().lowercase()
-                if (combined.isNotEmpty() && node.isVisibleToUser && node.isEnabled) {
-                    val excluded = excludeKeywords.any { combined.contains(it) }
+                if (node.isVisibleToUser && node.isEnabled) {
+                    val excluded = combined.isNotEmpty() && excludeKeywords.any { combined.contains(it) }
                     if (!excluded) {
-                        val exact = keywords.any { kw ->
+                        val exact = combined.isNotEmpty() && keywords.any { kw ->
                             text.equals(kw, ignoreCase = true) || desc.equals(kw, ignoreCase = true)
                         }
                         if (exact && hasClickableAncestor(node)) {
                             fallbackMatch?.let { safeRecycle(it) }
                             return node
                         }
-                        val partial = keywords.any { kw -> combined.contains(kw) }
-                        if (partial && fallbackMatch == null && hasClickableAncestor(node)) {
-                            fallbackMatch = AccessibilityNodeInfo.obtain(node)
+                        if (!strictExactOnly) {
+                            val partial = combined.isNotEmpty() && keywords.any { kw -> combined.contains(kw) }
+                            val idMatch = resId.isNotEmpty() && idHints.any { hint -> resId.contains(hint) }
+                            if ((partial || idMatch) && fallbackMatch == null && hasClickableAncestor(node)) {
+                                fallbackMatch = AccessibilityNodeInfo.obtain(node)
+                            }
                         }
                     }
                 }
@@ -261,6 +284,12 @@ class VoipCallAccessibilityService : AccessibilityService() {
         private val DECLINE_EXCLUDES = listOf(
             "静音", "免提", "扬声器", "mute", "speaker"
         )
+        private val ANSWER_ID_HINTS = listOf(
+            "voip_accept", "call_accept", "btn_accept", "btn_answer", "accept_call", "answer_call"
+        )
+        private val DECLINE_ID_HINTS = listOf(
+            "voip_reject", "voip_hangup", "call_reject", "btn_hangup", "btn_reject", "btn_decline", "end_call"
+        )
 
         fun isConnected(): Boolean = activeInstance != null
 
@@ -301,7 +330,9 @@ class VoipCallAccessibilityService : AccessibilityService() {
                 pendingAction = req
             }
             svc.mainHandler.post {
-                svc.startScanLoop()
+                if (pendingAction === req && !svc.tryPerformPendingAction(req)) {
+                    svc.startScanLoop()
+                }
             }
             return true
         }

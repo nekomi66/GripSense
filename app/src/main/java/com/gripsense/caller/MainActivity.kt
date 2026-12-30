@@ -102,6 +102,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvModelDesc: TextView
     private lateinit var tvVersion: TextView
     private lateinit var tvUpdateStatus: TextView
+    private lateinit var tvAutoUpdateSummary: TextView
     private lateinit var tvUpdateBannerTitle: TextView
     private lateinit var tvUpdateBannerSummary: TextView
     private lateinit var cardUpdateBanner: View
@@ -113,6 +114,7 @@ class MainActivity : AppCompatActivity() {
     private var defaultSideSwitch: MaterialSwitch? = null
     private var telemetrySwitch: MaterialSwitch? = null
     private var alwaysOnSensorSwitch: MaterialSwitch? = null
+    private var autoUpdateSwitch: MaterialSwitch? = null
     private var lastRenderedShizukuState: ShizukuManager.ConnectionState? = null
     private val runtimePermRequestedOnce = mutableSetOf<String>()
 
@@ -128,6 +130,14 @@ class MainActivity : AppCompatActivity() {
     private var lastShownPage: Int = -1
     private var manualUpdateQueued: Boolean = false
     private var manualAnnouncementQueued: Boolean = false
+
+    private val autoUpdateSchedulerRunnable = object : Runnable {
+        override fun run() {
+            if (!isStarted || isFinishing || isDestroyed) return
+            maybeAutoCheckUpdateByInterval()
+            scheduleNextAutoUpdateCheck()
+        }
+    }
 
     private val pageIds = intArrayOf(R.id.pageHome, R.id.pageCalib, R.id.pageLab, R.id.pageSettings)
     private val navIds = intArrayOf(R.id.nav_home, R.id.nav_calib, R.id.nav_lab, R.id.nav_settings)
@@ -247,6 +257,8 @@ class MainActivity : AppCompatActivity() {
         tvModelDesc = findViewById(R.id.tvModelDesc)
         tvVersion = findViewById(R.id.tvVersion)
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
+        tvAutoUpdateSummary = findViewById(R.id.tvAutoUpdateSummary)
+        autoUpdateSwitch = findViewById(R.id.switchAutoUpdate)
         tvUpdateBannerTitle = findViewById(R.id.tvUpdateBannerTitle)
         tvUpdateBannerSummary = findViewById(R.id.tvUpdateBannerSummary)
         cardUpdateBanner = findViewById(R.id.cardUpdateBanner)
@@ -765,8 +777,8 @@ class MainActivity : AppCompatActivity() {
         val rows = listOf(
             SceneRow(SimScene.LONG_NAME, R.drawable.ic_person_24, "已存长姓名", "跑马灯 + 微缩圆头像 · 由当前握姿决定弹出侧与高度", ContextCompat.getColor(this, R.color.apple_blue)),
             SceneRow(SimScene.STRANGER_NUMBER, R.drawable.ic_call_24, "陌生 11 位长号", "微缩分段数字 + 归属地/骚扰提示", ContextCompat.getColor(this, R.color.apple_orange)),
-            SceneRow(SimScene.WECHAT_VIDEO, R.drawable.ic_videocam_24, "【实验功能】微信视频/语音来电", "实验功能 · 摄像机接听图标 + 「视频」高亮", ContextCompat.getColor(this, R.color.apple_green)),
-            SceneRow(SimScene.WECHAT_CLONE, R.drawable.ic_groups_24, "【实验功能】分身微信来电", "实验功能 · 双开识别 · 橙色分身角标", ContextCompat.getColor(this, R.color.apple_purple)),
+            SceneRow(SimScene.WECHAT_VIDEO, R.drawable.ic_videocam_24, "【实验功能】微信视频/语音来电", "实验功能（默认关闭 · 需在设置中手动开启）· 摄像机接听图标 + 「视频」高亮", ContextCompat.getColor(this, R.color.apple_green)),
+            SceneRow(SimScene.WECHAT_CLONE, R.drawable.ic_groups_24, "【实验功能】分身微信来电", "实验功能（默认关闭 · 需在设置中手动开启）· 双开识别 · 橙色分身角标", ContextCompat.getColor(this, R.color.apple_purple)),
             SceneRow(SimScene.EAR_PICKUP_PANEL, R.drawable.ic_speaker_24, "贴耳拿离二次面板", "免提/静音/挂断三键模式预览", ContextCompat.getColor(this, R.color.status_info))
         )
 
@@ -953,6 +965,9 @@ class MainActivity : AppCompatActivity() {
         updateBlacklistText()
         refreshCalibrationCard()
         refreshPermissionCards()
+        syncAutoUpdateUi()
+        refreshUpdateStatus()
+        scheduleNextAutoUpdateCheck()
     }
 
     private fun refreshCalibrationCard() {
@@ -1265,7 +1280,9 @@ class MainActivity : AppCompatActivity() {
         mainHandlerShizuku.removeCallbacks(shizukuUiRefreshRunnable)
         mainHandlerShizuku.post(shizukuUiRefreshRunnable)
         registerDownloadReceiver()
+        refreshCachedUpdateBannerFromPrefs()
         maybeAutoCloud()
+        scheduleNextAutoUpdateCheck()
         handlePendingUpdateDownload(silent = true)
     }
 
@@ -1279,6 +1296,7 @@ class MainActivity : AppCompatActivity() {
         gripVisualizerView.updateState(OverlayEventBus.lastGripState)
         syncDefaultSideSwitch()
         syncTelemetrySwitch()
+        syncAutoUpdateUi()
 
         refreshCalibrationCard()
 
@@ -1305,6 +1323,7 @@ class MainActivity : AppCompatActivity() {
         OverlayEventBus.telemetryListener = null
         OverlayEventBus.gripStateListener = null
         mainHandlerShizuku.removeCallbacks(shizukuUiRefreshRunnable)
+        mainHandlerShizuku.removeCallbacks(autoUpdateSchedulerRunnable)
         unregisterDownloadReceiver()
         super.onStop()
     }
@@ -1692,14 +1711,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupCloudUi() {
-        refreshUpdateStatus()
-        val cached = ReleaseUpdate.fromJson(prefs.cachedUpdateJson)
-        if (cached != null && cached.isNewerThan(currentVersionCode(), currentVersionName())) {
-            showUpdateBanner(cached)
-        } else {
-            prefs.cachedUpdateJson = null
-            pendingUpdate = null
-            cardUpdateBanner.visibility = View.GONE
+        refreshCachedUpdateBannerFromPrefs()
+        syncAutoUpdateUi()
+        autoUpdateSwitch?.let { sw ->
+            styleSwitch(sw)
+            sw.setOnCheckedChangeListener { _, isChecked ->
+                if (prefs.autoUpdateCheckEnabled == isChecked) return@setOnCheckedChangeListener
+                prefs.autoUpdateCheckEnabled = isChecked
+                syncAutoUpdateUi()
+                if (isChecked) {
+                    maybeAutoCheckUpdateByInterval()
+                    scheduleNextAutoUpdateCheck()
+                } else {
+                    mainHandlerShizuku.removeCallbacks(autoUpdateSchedulerRunnable)
+                }
+            }
+        }
+        findViewById<View>(R.id.btnAutoUpdateInterval).setOnClickListener {
+            showAutoUpdateIntervalDialog()
         }
         findViewById<View>(R.id.btnCheckUpdate).setOnClickListener { checkForUpdate(manual = true) }
         findViewById<View>(R.id.btnAnnouncementsHeader).setOnClickListener { fetchAnnouncements(manual = true) }
@@ -1712,6 +1741,113 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "暂无可用的更新信息", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun refreshCachedUpdateBannerFromPrefs() {
+        val cached = ReleaseUpdate.fromJson(prefs.cachedUpdateJson)
+        if (cached != null && cached.isNewerThan(currentVersionCode(), currentVersionName())) {
+            showUpdateBanner(cached)
+        } else {
+            prefs.cachedUpdateJson = null
+            pendingUpdate = null
+            cardUpdateBanner.visibility = View.GONE
+            refreshUpdateStatus()
+        }
+    }
+
+    private fun formatIntervalLabel(minutes: Int): String {
+        return when {
+            minutes < 60 -> "$minutes 分钟"
+            minutes % 60 == 0 -> "${minutes / 60} 小时（$minutes 分钟）"
+            else -> "${minutes / 60} 小时 ${minutes % 60} 分钟"
+        }
+    }
+
+    private fun syncAutoUpdateUi() {
+        val enabled = prefs.autoUpdateCheckEnabled
+        val minutes = prefs.autoUpdateIntervalMinutes
+        autoUpdateSwitch?.let { sw ->
+            if (sw.isChecked != enabled) sw.isChecked = enabled
+        }
+        tvAutoUpdateSummary.text = if (enabled) {
+            "前台每 ${formatIntervalLabel(minutes)} · 后台持续运行每 10 小时检查一次"
+        } else {
+            "已关闭（可在首页随时手动检查更新）"
+        }
+    }
+
+    private fun showAutoUpdateIntervalDialog() {
+        val cur = prefs.autoUpdateIntervalMinutes
+        val input = EditText(this).apply {
+            hint = "请输入分钟数（最低 30）"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(cur.toString())
+            setSelection(text.length)
+            setSingleLine(true)
+            setPadding(dp(18f), dp(14f), dp(18f), dp(14f))
+        }
+        val presets = listOf(30 to "30 分钟", 60 to "1 小时", 180 to "3 小时", 360 to "6 小时", 1440 to "24 小时")
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10f), 0, 0)
+        }
+        for ((idx, pair) in presets.withIndex()) {
+            val (mins, label) = pair
+            val btn = TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.apple_blue))
+                setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(14f).toFloat()
+                    setColor(ContextCompat.getColor(this@MainActivity, R.color.brand_tint_bg))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) marginStart = dp(6f)
+                }
+                setOnClickListener {
+                    input.setText(mins.toString())
+                    input.setSelection(input.text.length)
+                }
+            }
+            chipRow.addView(btn)
+        }
+        val hScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(8f), dp(20f), dp(4f))
+            addView(input)
+            addView(hScroll)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("设置自动检查更新频率")
+            .setMessage("自定义检查间隔（单位：分钟，最低 30 分钟，默认 30 分钟）。\n为节省电量与服务器配额，应用在后台持续运行时固定每 10 小时最多自动检查一次。")
+            .setView(container)
+            .setPositiveButton("保存") { _, _ ->
+                val parsed = input.text.toString().trim().toIntOrNull()
+                if (parsed == null || parsed < PrefsRepository.MIN_AUTO_UPDATE_INTERVAL_MINUTES) {
+                    Toast.makeText(
+                        this,
+                        "自动检查间隔最低为 ${PrefsRepository.MIN_AUTO_UPDATE_INTERVAL_MINUTES} 分钟",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setPositiveButton
+                }
+                prefs.autoUpdateIntervalMinutes = parsed
+                prefs.autoUpdateCheckEnabled = true
+                syncAutoUpdateUi()
+                scheduleNextAutoUpdateCheck()
+                Toast.makeText(this, "已设置前台每 ${formatIntervalLabel(parsed)} 自动检查更新", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun refreshUpdateStatus() {
@@ -1747,13 +1883,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun maybeAutoCloud() {
-        if (autoCloudAttemptedThisProcess) return
-        autoCloudAttemptedThisProcess = true
-        fetchAnnouncements(manual = false)
-        val sixHours = 6 * 60 * 60 * 1000L
-        if (System.currentTimeMillis() - prefs.lastUpdateCheckAt > sixHours) {
+        if (!autoCloudAttemptedThisProcess) {
+            autoCloudAttemptedThisProcess = true
+            fetchAnnouncements(manual = false)
+        }
+        maybeAutoCheckUpdateByInterval()
+    }
+
+    private fun maybeAutoCheckUpdateByInterval() {
+        if (!prefs.autoUpdateCheckEnabled) return
+        val intervalMs = prefs.autoUpdateIntervalMinutes.coerceAtLeast(
+            PrefsRepository.MIN_AUTO_UPDATE_INTERVAL_MINUTES
+        ) * 60_000L
+        if (System.currentTimeMillis() - prefs.lastUpdateCheckAt >= intervalMs) {
             checkForUpdate(manual = false)
         }
+    }
+
+    private fun scheduleNextAutoUpdateCheck() {
+        mainHandlerShizuku.removeCallbacks(autoUpdateSchedulerRunnable)
+        if (!isStarted || !prefs.autoUpdateCheckEnabled) return
+        val intervalMs = prefs.autoUpdateIntervalMinutes.coerceAtLeast(
+            PrefsRepository.MIN_AUTO_UPDATE_INTERVAL_MINUTES
+        ) * 60_000L
+        val elapsed = (System.currentTimeMillis() - prefs.lastUpdateCheckAt).coerceAtLeast(0L)
+        val remaining = (intervalMs - elapsed).coerceAtLeast(60_000L)
+        mainHandlerShizuku.postDelayed(autoUpdateSchedulerRunnable, remaining)
     }
 
     private fun checkForUpdate(manual: Boolean) {

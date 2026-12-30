@@ -31,13 +31,51 @@ import com.gripsense.caller.statemachine.SimScene
 class CallOverlayService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var bgUpdateCheckInFlight = false
     private val watchdog = object : Runnable {
         override fun run() {
             if (PermissionHealthChecker.isNotificationListenerEnabled(this@CallOverlayService)) {
                 IncomingNotificationListenerService.kick(this@CallOverlayService)
             }
             com.gripsense.caller.shizuku.ShizukuManager.protectVoipAccessibilityIfNeeded(this@CallOverlayService)
+            maybeBackgroundAutoUpdateCheck()
             handler.postDelayed(this, 30_000L)
+        }
+    }
+
+    /**
+     * 后台持续运行时的低频自动检查更新：每 10 小时最多检查一次（若用户设定的间隔大于 10 小时，则以用户间隔为准）。
+     */
+    private fun maybeBackgroundAutoUpdateCheck() {
+        if (bgUpdateCheckInFlight) return
+        val prefs = com.gripsense.caller.data.PrefsRepository(this)
+        if (!prefs.autoUpdateCheckEnabled) return
+        val userIntervalMs = prefs.autoUpdateIntervalMinutes.coerceAtLeast(
+            com.gripsense.caller.data.PrefsRepository.MIN_AUTO_UPDATE_INTERVAL_MINUTES
+        ) * 60_000L
+        val bgIntervalMs = maxOf(userIntervalMs, BG_UPDATE_INTERVAL_MS)
+        val now = System.currentTimeMillis()
+        if (now - prefs.lastUpdateCheckAt < bgIntervalMs) return
+        bgUpdateCheckInFlight = true
+        val (vc, vn) = try {
+            val pi = if (Build.VERSION.SDK_INT >= 33) {
+                packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            val code = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+            code to (pi.versionName ?: "0.0.0")
+        } catch (_: Throwable) {
+            0L to "0.0.0"
+        }
+        com.gripsense.caller.cloud.CloudCenter.checkUpdate(vc, vn) { result ->
+            bgUpdateCheckInFlight = false
+            if (result is com.gripsense.caller.cloud.CloudResult.Success) {
+                prefs.lastUpdateCheckAt = System.currentTimeMillis()
+                prefs.cachedUpdateJson = result.value?.toJson()
+            }
         }
     }
 
@@ -198,5 +236,7 @@ class CallOverlayService : Service() {
                 else -> Unit
             }
         }
+
+        private const val BG_UPDATE_INTERVAL_MS = 10L * 60L * 60L * 1000L
     }
 }
