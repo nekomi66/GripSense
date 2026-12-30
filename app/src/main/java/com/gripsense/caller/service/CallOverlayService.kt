@@ -36,6 +36,7 @@ class CallOverlayService : Service() {
             if (PermissionHealthChecker.isNotificationListenerEnabled(this@CallOverlayService)) {
                 IncomingNotificationListenerService.kick(this@CallOverlayService)
             }
+            com.gripsense.caller.shizuku.ShizukuManager.protectVoipAccessibilityIfNeeded(this@CallOverlayService)
             handler.postDelayed(this, 30_000L)
         }
     }

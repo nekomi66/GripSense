@@ -70,15 +70,28 @@ class CallActionExecutor(private val context: Context) {
                     }
                 }
             } else {
-                // VoIP 接听：通知 Action 优先 -> 通知内容拉起 -> Shizuku 耳机键兜底
+                // VoIP 接听：优先通知原生「接听」Action -> 开启无障碍辅助时唤起目标应用并识别屏幕接听键自动点按
                 return when (step) {
                     0 -> {
                         val ok = sendPendingIntentWithOptions(session.acceptActionIntent)
                         StepAttempt(step, "${session.sourceLabel}「接听」Action", ok)
                     }
                     1 -> {
-                        val ok = sendPendingIntentWithOptions(session.contentIntent)
-                        StepAttempt(step, "拉起 ${session.sourceLabel} 通话页(contentIntent)", ok)
+                        val a11yReady = com.gripsense.caller.data.PrefsRepository(context).voipAccessibilityAssistEnabled &&
+                            com.gripsense.caller.service.VoipCallAccessibilityService.isConnected()
+                        if (a11yReady) {
+                            val armed = com.gripsense.caller.service.VoipCallAccessibilityService.armAction(
+                                targetPackage = session.packageName,
+                                isAnswer = true,
+                                timeoutMs = 4500L
+                            ) { clicked ->
+                                onVoipAccessibilityResult?.invoke(session.sessionId, true, clicked)
+                            }
+                            val launched = launchVoipAppUi(session)
+                            StepAttempt(step, "唤起 ${session.sourceLabel} 并无障碍识别接听键", armed && launched)
+                        } else {
+                            StepAttempt(step, "未开启无障碍辅助接听（${session.sourceLabel} 无原生接听接口）", false)
+                        }
                     }
                     else -> {
                         // 安全红线：不对 VoIP 注入耳机键，避免通话接通后被二次耳机键信号挂断
@@ -139,6 +152,24 @@ class CallActionExecutor(private val context: Context) {
                         val ok = sendPendingIntentWithOptions(session.declineActionIntent)
                         StepAttempt(step, "${session.sourceLabel}「挂断/拒绝」Action", ok)
                     }
+                    1 -> {
+                        val a11yReady = com.gripsense.caller.data.PrefsRepository(context).voipAccessibilityAssistEnabled &&
+                            com.gripsense.caller.service.VoipCallAccessibilityService.isConnected()
+                        if (a11yReady) {
+                            val armed = com.gripsense.caller.service.VoipCallAccessibilityService.armAction(
+                                targetPackage = session.packageName,
+                                isAnswer = false,
+                                timeoutMs = 4500L
+                            ) { clicked ->
+                                onVoipAccessibilityResult?.invoke(session.sessionId, false, clicked)
+                            }
+                            val launched = launchVoipAppUi(session)
+                            StepAttempt(step, "唤起 ${session.sourceLabel} 并无障碍识别挂断键", armed && launched)
+                        } else {
+                            val ok = ShizukuManager.isReady() && ShizukuManager.sendKeyEvent(KEYCODE_ENDCALL)
+                            StepAttempt(step, "Shizuku 注入结束通话键(6)", ok)
+                        }
+                    }
                     else -> {
                         val ok = ShizukuManager.isReady() && ShizukuManager.sendKeyEvent(KEYCODE_ENDCALL)
                         StepAttempt(step, "Shizuku 注入结束通话键(6)", ok)
@@ -148,9 +179,26 @@ class CallActionExecutor(private val context: Context) {
         }
     }
 
+    @Volatile
+    var onVoipAccessibilityResult: ((sessionId: String, isAnswer: Boolean, clicked: Boolean) -> Unit)? = null
+
+    fun launchVoipAppUi(session: CapsuleSession): Boolean {
+        if (sendPendingIntentWithOptions(session.contentIntent)) return true
+        val pkg = session.packageName
+        if (pkg.isBlank()) return false
+        return try {
+            val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun maxSteps(session: CapsuleSession, isAnswer: Boolean): Int {
         if (isAnswer) return if (session.isCarrierCall) 4 else 2
-        return if (session.isCarrierCall) 4 else 2
+        return if (session.isCarrierCall) 4 else 3
     }
 
     @SuppressLint("MissingPermission")

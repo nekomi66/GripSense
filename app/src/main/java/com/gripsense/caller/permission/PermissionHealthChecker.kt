@@ -159,6 +159,22 @@ object PermissionHealthChecker {
             )
         )
 
+        val a11yConnected = com.gripsense.caller.service.VoipCallAccessibilityService.isConnected()
+        val a11yEnabled = a11yConnected || com.gripsense.caller.service.VoipCallAccessibilityService.isEnabledInSettings(context)
+        items.add(
+            Item(
+                "a11y",
+                "实验功能 · 无障碍辅助接听（微信/VoIP）",
+                when {
+                    a11yConnected -> "已连接运行中 · 微信等 VoIP 来电点接听/挂断可自动识别屏幕按钮（Shizuku 已守护）"
+                    a11yEnabled -> "系统已开启 · 等待无障碍服务连接"
+                    else -> "未开启（可选）· 仅在微信语音/视频等无原生接听接口时使用，支持 Shizuku 一键激活"
+                },
+                if (a11yConnected) LEVEL_OK else LEVEL_INFO,
+                if (a11yConnected) "管理" else "去开启"
+            )
+        )
+
         // Shizuku 实时连接态 + UserService 触控探针状态
         val shState = ShizukuManager.state
         val shDesc = when (shState) {

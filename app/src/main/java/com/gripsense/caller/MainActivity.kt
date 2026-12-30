@@ -142,6 +142,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val exportConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val json = com.gripsense.caller.data.ConfigBackupManager.exportToJson(prefs, currentVersionName())
+        val ok = com.gripsense.caller.data.ConfigBackupManager.writeToUri(this, uri, json)
+        Toast.makeText(
+            this,
+            if (ok) "配置与校准存档已保存到指定路径" else "保存失败，请检查目录权限",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private val importConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val raw = com.gripsense.caller.data.ConfigBackupManager.readFromUri(this, uri)
+        if (raw.isNullOrBlank()) {
+            Toast.makeText(this, "无法读取所选配置文件（或文件超过 1MB）", Toast.LENGTH_LONG).show()
+            return@registerForActivityResult
+        }
+        try {
+            val summary = com.gripsense.caller.data.ConfigBackupManager.importFromJson(raw, prefs)
+            CallRuntime.reloadFromBackup()
+            refreshUiAfterConfigRestore()
+            val calibInfo = if (summary.calibrationRestored) {
+                "，校准模板 左${summary.leftTemplateCount}/右${summary.rightTemplateCount}"
+            } else ""
+            Toast.makeText(
+                this,
+                "已恢复 ${summary.settingsCount} 项参数设置$calibInfo，并立即生效！",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "恢复失败：${t.message ?: "文件格式无效"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val updateDownloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
@@ -233,6 +272,29 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btnFeedbackEmail).setOnClickListener {
             openBugFeedbackEmail()
+        }
+        findViewById<View>(R.id.btnExportConfig).setOnClickListener {
+            try {
+                exportConfigLauncher.launch(com.gripsense.caller.data.ConfigBackupManager.defaultBackupFileName())
+            } catch (_: Throwable) {
+                Toast.makeText(this, "系统文件选择器不可用，请使用「分享配置」保存", Toast.LENGTH_LONG).show()
+            }
+        }
+        findViewById<View>(R.id.btnShareConfig).setOnClickListener {
+            val json = com.gripsense.caller.data.ConfigBackupManager.exportToJson(prefs, currentVersionName())
+            val shareIntent = com.gripsense.caller.data.ConfigBackupManager.createShareIntent(this, json)
+            if (shareIntent != null) {
+                startActivity(shareIntent)
+            } else {
+                Toast.makeText(this, "生成分享文件失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+        findViewById<View>(R.id.btnImportConfig).setOnClickListener {
+            try {
+                importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            } catch (_: Throwable) {
+                Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+            }
         }
         findViewById<View>(R.id.btnLiterature).setOnClickListener {
             showLiteratureDialog()
@@ -703,8 +765,8 @@ class MainActivity : AppCompatActivity() {
         val rows = listOf(
             SceneRow(SimScene.LONG_NAME, R.drawable.ic_person_24, "已存长姓名", "跑马灯 + 微缩圆头像 · 由当前握姿决定弹出侧与高度", ContextCompat.getColor(this, R.color.apple_blue)),
             SceneRow(SimScene.STRANGER_NUMBER, R.drawable.ic_call_24, "陌生 11 位长号", "微缩分段数字 + 归属地/骚扰提示", ContextCompat.getColor(this, R.color.apple_orange)),
-            SceneRow(SimScene.WECHAT_VIDEO, R.drawable.ic_videocam_24, "微信视频来电", "摄像机接听图标 + 「视频」高亮", ContextCompat.getColor(this, R.color.apple_green)),
-            SceneRow(SimScene.WECHAT_CLONE, R.drawable.ic_groups_24, "微信分身来电", "双开识别 · 橙色分身角标", ContextCompat.getColor(this, R.color.apple_purple)),
+            SceneRow(SimScene.WECHAT_VIDEO, R.drawable.ic_videocam_24, "【实验功能】微信视频/语音来电", "实验功能 · 摄像机接听图标 + 「视频」高亮", ContextCompat.getColor(this, R.color.apple_green)),
+            SceneRow(SimScene.WECHAT_CLONE, R.drawable.ic_groups_24, "【实验功能】分身微信来电", "实验功能 · 双开识别 · 橙色分身角标", ContextCompat.getColor(this, R.color.apple_purple)),
             SceneRow(SimScene.EAR_PICKUP_PANEL, R.drawable.ic_speaker_24, "贴耳拿离二次面板", "免提/静音/挂断三键模式预览", ContextCompat.getColor(this, R.color.status_info))
         )
 
@@ -819,14 +881,96 @@ class MainActivity : AppCompatActivity() {
             },
             SettingSpec("avoid", "相机/游戏自动避让", "真实来电遇到相机/游戏/投屏时静默避让", prefs.autoAvoidCameraGame) {
                 prefs.autoAvoidCameraGame = it
+            },
+            SettingSpec(
+                "voipWechat",
+                "实验功能 · 微信语音/视频来电联动",
+                "关闭后仅接管系统电话，不弹出微信/QQ/钉钉等第三方通话胶囊",
+                prefs.voipWechatEnabled
+            ) {
+                prefs.voipWechatEnabled = it
+            },
+            SettingSpec(
+                "cloneApp",
+                "实验功能 · 分身微信/应用双开识别",
+                "关闭后忽略应用分身/双开空间来电通知",
+                prefs.cloneAppSupportEnabled
+            ) {
+                prefs.cloneAppSupportEnabled = it
+            },
+            SettingSpec(
+                "voipA11y",
+                "实验功能 · 无障碍辅助接听/挂断（微信/VoIP）",
+                "微信等无原生接听接口时唤起通话界面并自动识别点击接听/挂断键（支持 Shizuku 一键激活与守护）",
+                prefs.voipAccessibilityAssistEnabled
+            ) { enabled ->
+                prefs.voipAccessibilityAssistEnabled = enabled
+                if (enabled && !com.gripsense.caller.service.VoipCallAccessibilityService.isConnected()) {
+                    if (ShizukuManager.isReady()) {
+                        shizukuIoExecutor.execute {
+                            val ok = ShizukuManager.enableVoipAccessibilitySilent(this)
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed) return@runOnUiThread
+                                if (ok) {
+                                    Toast.makeText(this, "已通过 Shizuku 一键激活无障碍辅助并开启守护", Toast.LENGTH_LONG).show()
+                                } else {
+                                    Toast.makeText(this, "Shizuku 激活未生效，请手动开启无障碍服务", Toast.LENGTH_LONG).show()
+                                    RomPrivatePermissionRouter.openForItem(this, "a11y")
+                                }
+                                refreshPermissionCards()
+                            }
+                        }
+                    } else {
+                        Toast.makeText(this, "请在无障碍设置中开启「智感握姿 · 微信/VoIP 无障碍辅助」", Toast.LENGTH_LONG).show()
+                        RomPrivatePermissionRouter.openForItem(this, "a11y")
+                    }
+                }
             }
         )
 
+        settingsSwitchContainer.removeAllViews()
         for ((idx, spec) in specs.withIndex()) {
             val sw = addSwitchRow(settingsSwitchContainer, spec.title, spec.subtitle, spec.initial, spec.onChange)
             if (spec.key == "defaultSide") defaultSideSwitch = sw
             if (spec.key == "telemetry") telemetrySwitch = sw
             if (idx < specs.lastIndex) addHairline(settingsSwitchContainer, marginStartDp = 16f)
+        }
+    }
+
+    private fun refreshUiAfterConfigRestore() {
+        updateMaterialSegmentSelection()
+        updateCapsuleFormSelection()
+        updateModelSegmentSelection()
+        renderSkinChips()
+        renderCustomColorSwatches()
+        alwaysOnSensorSwitch?.let { sw ->
+            if (sw.isChecked != prefs.alwaysOnSensorEnabled) {
+                sw.isChecked = prefs.alwaysOnSensorEnabled
+            }
+        }
+        setupSettingsSwitches()
+        syncSlidersFromPrefs()
+        updateBlacklistText()
+        refreshCalibrationCard()
+        refreshPermissionCards()
+    }
+
+    private fun refreshCalibrationCard() {
+        findViewById<android.view.View>(R.id.cardOnboarding).visibility =
+            if (prefs.calibrationDone) android.view.View.GONE else android.view.View.VISIBLE
+        val qualityModel = com.gripsense.caller.engine.PosturePrototypeModel()
+        qualityModel.restore(prefs.loadPosturePrototypes())
+        val quality = qualityModel.calibrationQuality()
+        val qualityText = when {
+            quality < 0 -> "校准质量：数据不足"
+            quality >= 80 -> "校准质量 $quality 分（优秀）"
+            quality >= 55 -> "校准质量 $quality 分（可用）"
+            else -> "校准质量 $quality 分（偏低，建议重新校准）"
+        }
+        tvCalibrationStatus.text = if (prefs.calibrationDone) {
+            "已个人校准：左手热区 ${(prefs.hotYRatio(HandSide.LEFT) * 100).toInt()}%，右手热区 ${(prefs.hotYRatio(HandSide.RIGHT) * 100).toInt()}%，IMU 极性 ${if (prefs.imuPolaritySign > 0) "+" else "-"}1。$qualityText。"
+        } else {
+            "未校准（默认参数）：运行约 10 秒向导可标定个人翻腕极性、重力倾角偏置、左右手握姿原型与热区高度。"
         }
     }
 
@@ -881,7 +1025,7 @@ class MainActivity : AppCompatActivity() {
         sw.trackDecorationTintList = ColorStateList.valueOf(Color.TRANSPARENT)
     }
 
-    private fun setupSliders() {
+    private fun syncSlidersFromPrefs() {
         val sliderEdge = findViewById<Slider>(R.id.seekEdgeInset)
         val sliderPalm = findViewById<Slider>(R.id.seekPalmOffset)
         val sliderOpacity = findViewById<Slider>(R.id.seekCapsuleOpacity)
@@ -897,6 +1041,15 @@ class MainActivity : AppCompatActivity() {
         updatePalmLabel(sliderPalm.value.roundToInt())
         updateCapsuleOpacityLabel(sliderOpacity.value.roundToInt())
         updateSensitivityLabel(sliderSensitivity.value.roundToInt())
+    }
+
+    private fun setupSliders() {
+        val sliderEdge = findViewById<Slider>(R.id.seekEdgeInset)
+        val sliderPalm = findViewById<Slider>(R.id.seekPalmOffset)
+        val sliderOpacity = findViewById<Slider>(R.id.seekCapsuleOpacity)
+        val sliderSensitivity = findViewById<Slider>(R.id.seekSensitivity)
+
+        syncSlidersFromPrefs()
 
         sliderEdge.addOnChangeListener { _, value, fromUser ->
             val v = value.roundToInt()
@@ -1127,22 +1280,7 @@ class MainActivity : AppCompatActivity() {
         syncDefaultSideSwitch()
         syncTelemetrySwitch()
 
-        findViewById<android.view.View>(R.id.cardOnboarding).visibility =
-            if (prefs.calibrationDone) android.view.View.GONE else android.view.View.VISIBLE
-        val qualityModel = com.gripsense.caller.engine.PosturePrototypeModel()
-        qualityModel.restore(prefs.loadPosturePrototypes())
-        val quality = qualityModel.calibrationQuality()
-        val qualityText = when {
-            quality < 0 -> "校准质量：数据不足"
-            quality >= 80 -> "校准质量 $quality 分（优秀）"
-            quality >= 55 -> "校准质量 $quality 分（可用）"
-            else -> "校准质量 $quality 分（偏低，建议重新校准）"
-        }
-        tvCalibrationStatus.text = if (prefs.calibrationDone) {
-            "已个人校准：左手热区 ${(prefs.hotYRatio(HandSide.LEFT) * 100).toInt()}%，右手热区 ${(prefs.hotYRatio(HandSide.RIGHT) * 100).toInt()}%，IMU 极性 ${if (prefs.imuPolaritySign > 0) "+" else "-"}1。$qualityText。"
-        } else {
-            "未校准（默认参数）：运行约 10 秒向导可标定个人翻腕极性、重力倾角偏置、左右手握姿原型与热区高度。"
-        }
+        refreshCalibrationCard()
 
         CallRuntime.refreshAllRuntimeSettings()
         ShizukuManager.refreshStatus()
@@ -1263,6 +1401,29 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
+            "a11y" -> {
+                if (!com.gripsense.caller.service.VoipCallAccessibilityService.isConnected() && ShizukuManager.isReady()) {
+                    shizukuIoExecutor.execute {
+                        val ok = ShizukuManager.enableVoipAccessibilitySilent(this)
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (ok) {
+                                prefs.voipAccessibilityAssistEnabled = true
+                                setupSettingsSwitches()
+                                Toast.makeText(this, "已通过 Shizuku 一键激活无障碍辅助并开启守护", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(this, "Shizuku 激活未生效，已跳转系统无障碍设置", Toast.LENGTH_LONG).show()
+                                RomPrivatePermissionRouter.openForItem(this, "a11y")
+                            }
+                            refreshPermissionCards()
+                        }
+                    }
+                    return
+                }
+                RomPrivatePermissionRouter.openForItem(this, "a11y")
+                return
+            }
+
             "blur" -> {
                 val cur = CapsuleMaterialMode.fromName(prefs.materialModeName)
                 val next = when (cur) {
@@ -1313,7 +1474,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPermissionGuideDialog(item: PermissionHealthChecker.Item) {
         val guide = RomPrivatePermissionRouter.manualGuideForItem(item.id)
         val canShizuku = ShizukuManager.isReady() &&
-            item.id in setOf("overlay", "nls", "phone", "contacts", "notifications", "battery")
+            item.id in setOf("overlay", "nls", "a11y", "phone", "contacts", "notifications", "battery")
 
         val options = if (canShizuku) {
             arrayOf("前往系统设置开启", "弹系统权限授权框（电话/通讯录/通知）", "打开应用详情页（最稳妥入口）", "使用 Shizuku 静默补齐（可能重启本应用一次）", "取消")

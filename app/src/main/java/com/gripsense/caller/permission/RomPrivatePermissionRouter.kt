@@ -67,6 +67,7 @@ object RomPrivatePermissionRouter {
                 "手动路径：设置 → 应用 → $app → 高级/权限 → 显示在其他应用上层（悬浮窗）。"
             }
             "nls" -> "手动路径：设置 → 通知和状态栏（或系统）→ 通知使用权 / 特殊应用访问 → 通知读取权限 → 找到「$app」并开启。\n注：若为侧载安装，需先在「应用详情页 → 右上角菜单 → 允许受限设置」放行后开关才会亮。"
+            "a11y" -> "实验功能（可选）：设置 → 无障碍 → 已下载的应用 → 开启「智感握姿 · 微信/VoIP 无障碍辅助」。\n注：侧载安装若开关置灰，请先到「应用详情页 → 右上角菜单 → 允许受限设置」放行；若已连接 Shizuku，点击该项可直接一键静默激活并自动保活守护。"
             "phone" -> "手动路径：应用详情页 → 权限 → 电话（允许）。包含读取通话状态、接听电话与拨打电话权限。"
             "contacts" -> "手动路径：应用详情页 → 权限 → 通讯录（允许）。"
             "notifications" -> "手动路径：应用详情页 → 通知管理 → 允许通知。"
@@ -159,6 +160,14 @@ object RomPrivatePermissionRouter {
                 activity,
                 listOf(
                     Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                ),
+                fallback
+            )
+
+            "a11y" -> tryIntentsInOrder(
+                activity,
+                listOf(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 ),
                 fallback
             )

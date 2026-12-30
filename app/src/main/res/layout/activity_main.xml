@@ -1124,6 +1124,68 @@
                     style="@style/AppleGroupHeader"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:text="配置存档与恢复" />
+
+                <com.google.android.material.card.MaterialCardView
+                    style="@style/GripCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="18dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:lineSpacingMultiplier="1.25"
+                            android:text="将全部参数设置（胶囊形态、皮肤、颜色、透明度、灵敏度、实验开关等）以及个人握姿校准模板完整打包为 JSON 存档，支持保存到指定目录、一键分享或随时恢复。"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnExportConfig"
+                                style="@style/GripTonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="44dp"
+                                android:layout_weight="1"
+                                android:text="保存到路径" />
+
+                            <Space
+                                android:layout_width="8dp"
+                                android:layout_height="1dp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnShareConfig"
+                                style="@style/GripTonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="44dp"
+                                android:layout_weight="1"
+                                android:text="分享配置" />
+                        </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnImportConfig"
+                            style="@style/GripPrimaryButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="46dp"
+                            android:layout_marginTop="8dp"
+                            android:text="从文件恢复参数与校准存档" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <TextView
+                    style="@style/AppleGroupHeader"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
                     android:text="更新与公告" />
 
                 <com.google.android.material.card.MaterialCardView

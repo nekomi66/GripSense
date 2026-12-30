@@ -7,6 +7,7 @@
     <string name="btn_accept">接听</string>
     <string name="btn_decline">挂断</string>
     <string name="btn_speaker">免提切换</string>
+    <string name="accessibility_voip_description">仅在你点击侧边胶囊「接听 / 挂断」微信等第三方语音/视频通话后的 4.5 秒内，识别并代点通话界面上的接听或挂断按钮；平时完全静默，不采集也不上传任何屏幕数据。</string>
     <string name="literature_list">共 56 篇。真正用于训练的是第 1 篇的公开数据（CC-BY 4.0），其余为特征设计与方法依据。
 
 1. Fernández et al. 2021. Implicit detection of user handedness in touchscreen devices through interaction analysis. PeerJ Comput. Sci. 7:e487. DOI:10.7717/peerjcs.487

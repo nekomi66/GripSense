@@ -768,9 +768,16 @@ object ShizukuManager {
                 failedItems.add("电池白名单")
             }
 
+            if (enableVoipAccessibilitySilent(context)) {
+                succeeded++
+            } else {
+                failed++
+                failedItems.add("无障碍辅助")
+            }
+
             when {
                 failed == 0 ->
-                    "已通过 Shizuku 静默授予：电话/接听挂断/通讯录${if (android.os.Build.VERSION.SDK_INT >= 33) "/通知" else ""}权限、悬浮窗、通知监听与电池白名单"
+                    "已通过 Shizuku 静默授予：电话/接听挂断/通讯录${if (android.os.Build.VERSION.SDK_INT >= 33) "/通知" else ""}权限、悬浮窗、通知监听、电池白名单与无障碍辅助"
                 criticalFailed == 0 ->
                     "核心权限已静默授予（成功 $succeeded 项，非关键项跳过 $failed 项：${failedItems.take(3).joinToString(", ")}）"
                 else ->
@@ -781,6 +788,66 @@ object ShizukuManager {
             "静默授权失败：Shizuku 连接已断开"
         } catch (t: Throwable) {
             "静默授权异常：${t.javaClass.simpleName}"
+        }
+    }
+
+    private val SAFE_A11Y_ENTRY_REGEX = Regex("^[A-Za-z0-9._/\$]+$")
+
+    @Volatile
+    private var lastA11yProtectMs: Long = 0L
+
+    /**
+     * 通过 Shizuku 一键静默激活 VoipCallAccessibilityService（安全追加，绝不覆盖用户已开启的其他无障碍服务）。
+     */
+    fun enableVoipAccessibilitySilent(context: Context): Boolean {
+        val s = remoteService ?: return false
+        val pkg = context.packageName
+        if (!SAFE_PKG_REGEX.matches(pkg)) return false
+        val fullFlat = "$pkg/com.gripsense.caller.service.VoipCallAccessibilityService"
+        val shortFlat = "$pkg/.service.VoipCallAccessibilityService"
+        return try {
+            val currentRaw = (s.executeShell("settings get secure enabled_accessibility_services") ?: "").trim()
+            val entries = if (currentRaw.isBlank() || currentRaw == "null") {
+                ArrayList()
+            } else {
+                currentRaw.split(':')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && it != "null" && SAFE_A11Y_ENTRY_REGEX.matches(it) }
+                    .toCollection(ArrayList())
+            }
+            val alreadyPresent = entries.any {
+                it.equals(fullFlat, ignoreCase = true) || it.equals(shortFlat, ignoreCase = true)
+            }
+            if (!alreadyPresent) {
+                entries.add(fullFlat)
+            }
+            val merged = entries.joinToString(":")
+            val cmd = "settings put secure enabled_accessibility_services '$merged' && settings put secure accessibility_enabled 1 && echo __A11Y_OK__"
+            val out = s.executeShell(cmd) ?: ""
+            out.contains("__A11Y_OK__")
+        } catch (t: android.os.RemoteException) {
+            onRemoteError(t)
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * 无障碍保活守护：当用户开启了「实验功能 · 无障碍辅助接听」且 Shizuku 已连接，
+     * 若系统后台静默关闭了无障碍服务，则后台异步自动重新激活（每 30 秒最多触发一次）。
+     */
+    fun protectVoipAccessibilityIfNeeded(context: Context) {
+        if (!isReady()) return
+        val appCtx = context.applicationContext ?: context
+        val prefs = com.gripsense.caller.data.PrefsRepository(appCtx)
+        if (!prefs.voipAccessibilityAssistEnabled) return
+        if (com.gripsense.caller.service.VoipCallAccessibilityService.isConnected()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastA11yProtectMs < 25_000L) return
+        lastA11yProtectMs = now
+        ioExecutor.execute {
+            enableVoipAccessibilitySilent(appCtx)
         }
     }
 

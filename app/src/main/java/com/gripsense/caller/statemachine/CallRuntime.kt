@@ -416,7 +416,14 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         com.gripsense.caller.engine.HandModelModeRegistry.mode =
             com.gripsense.caller.engine.HandModelMode.fromName(prefs.handModelModeName)
         parser = CallNotificationParser(appContext)
-        actionExecutor = CallActionExecutor(appContext)
+        actionExecutor = CallActionExecutor(appContext).apply {
+            onVoipAccessibilityResult = { sessionId, isAnswer, clicked ->
+                if (clicked) {
+                    voipA11yClickedSessionId = sessionId
+                    voipA11yClickedIsAnswer = isAnswer
+                }
+            }
+        }
         audioRouteHelper = AudioRouteHelper(appContext)
         blacklistFilter = ForegroundBlacklistFilter(appContext)
         gateEvaluator = GateEvaluator()
@@ -667,8 +674,16 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         }
     }
 
+    @Volatile
+    private var voipA11yClickedSessionId: String? = null
+
+    @Volatile
+    private var voipA11yClickedIsAnswer: Boolean = false
+
     private fun handlePostedStatusBarNotification(sbn: StatusBarNotification) {
         val n = sbn.notification ?: return
+        val isCarrierPkg = parser.isCarrierPackage(sbn.packageName)
+        if (!isCarrierPkg && !prefs.voipWechatEnabled) return
 
         if (parser.isInCallLike(sbn)) {
             synchronized(ongoingCallNotifMap) {
@@ -678,12 +693,12 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             if (!title.isNullOrBlank()) lastKnownCallerTitle = title
             startProximityIfNeeded()
             val existing = stack.findByNotificationKey(sbn.key)?.takeIf { it.isSecondaryInCall }
-                ?: stack.findInCallByKeyOrPackage(sbn.key, sbn.packageName, parser.isCarrierPackage(sbn.packageName))
+                ?: stack.findInCallByKeyOrPackage(sbn.key, sbn.packageName, isCarrierPkg)
                 ?: stack.findByNotificationKey(sbn.key)
                 ?: stack.activeSessions().firstOrNull {
                     !it.isSimulated && (
                         (it.packageName.isNotBlank() && it.packageName == sbn.packageName) ||
-                            (it.isCarrierCall && parser.isCarrierPackage(sbn.packageName))
+                            (it.isCarrierCall && isCarrierPkg)
                         )
                 }
             if (existing != null) {
@@ -698,6 +713,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
         if (!parser.isIncomingRingingNotification(sbn)) return
         val parsed = parser.parseIncomingSession(sbn, prefs.defaultSide) ?: return
+        if (parsed.isClone && !prefs.cloneAppSupportEnabled) return
         lastKnownCallerTitle = parsed.title
 
         val immediate = ContactEnricher.enrich(parsed) { enriched ->
@@ -1441,6 +1457,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             if (t is kotlinx.coroutines.CancellationException) throw t
             OverlayEventBus.post("接听/挂断执行异常，面板已保留，可重试")
         } finally {
+            com.gripsense.caller.service.VoipCallAccessibilityService.cancelPending()
             if (pendingActionSessionId == session.sessionId) {
                 pendingActionSessionId = null
             }
@@ -1449,6 +1466,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
     private suspend fun runVerifiedActionLoopInner(session: CapsuleSession, isAnswer: Boolean) {
         val label = if (isAnswer) "接听" else "挂断"
+        voipA11yClickedSessionId = null
         var workingSession = session
         if (!isAnswer && workingSession.isSecondaryInCall) {
             val liveSbn = findActiveOngoingSbn(workingSession)
@@ -1462,7 +1480,8 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         }
         val maxSteps = actionExecutor.maxSteps(workingSession, isAnswer)
         val triedChannels = ArrayList<String>()
-        val pollDelays = longArrayOf(120L, 150L, 200L, 250L, 300L, 400L, 500L)
+        val defaultPollDelays = longArrayOf(120L, 150L, 200L, 250L, 300L, 400L, 500L)
+        val voipA11yPollDelays = longArrayOf(150L, 200L, 250L, 300L, 400L, 500L, 500L, 600L, 600L, 700L)
 
         for (step in 0 until maxSteps) {
             if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
@@ -1493,8 +1512,9 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             triedChannels.add("${attempt.channelLabel}${if (attempt.dispatched) "" else "（未能发送）"}")
 
             if (attempt.dispatched) {
-                // 快速自适应轮询观察真实状态变化（总计约 1.92s，120ms 起即可首帧捕获状态切换）
-                for (waitMs in pollDelays) {
+                val delays = if (!workingSession.isCarrierCall && step == 1) voipA11yPollDelays else defaultPollDelays
+                // 快速自适应轮询观察真实状态变化
+                for (waitMs in delays) {
                     delay(waitMs)
                     if (!kotlinx.coroutines.currentCoroutineContext().isActive) return
                     if (isAnswer && isSessionInCallNow(workingSession)) {
@@ -1523,8 +1543,27 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             }
         }
 
-        // 所有通道均未确认生效：绝不收起面板，保留给用户重试或下拉系统横幅，并给出明确诊断
+        // 所有通道均未确认生效：绝不误切通话中三键；若为微信/VoIP 未开启无障碍辅助接听，拉起目标应用让用户直接点按
         pendingActionSessionId = null
+        if (!workingSession.isCarrierCall) {
+            val a11yActive = prefs.voipAccessibilityAssistEnabled &&
+                com.gripsense.caller.service.VoipCallAccessibilityService.isConnected()
+            if (a11yActive) {
+                HapticUtil.touchTick(appContext)
+                OverlayEventBus.post(
+                    "已唤起「${workingSession.sourceLabel}」通话界面，但未自动匹配到${label}按钮，请直接在屏幕点按"
+                )
+                return
+            }
+            val launched = actionExecutor.launchVoipAppUi(workingSession)
+            if (launched) {
+                HapticUtil.touchTick(appContext)
+                OverlayEventBus.post(
+                    "已拉起「${workingSession.sourceLabel}」通话界面；在设置开启「实验功能 · 无障碍辅助接听」可自动点按${label}键"
+                )
+                return
+            }
+        }
         HapticUtil.declineDouble(appContext)
         val hint = buildFailureDiagnostic(workingSession, isAnswer, triedChannels)
         OverlayEventBus.post("【${label}未生效】侧边面板已保留。$hint")
@@ -1601,11 +1640,15 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
     private fun verifyDesiredCallState(session: CapsuleSession, isAnswer: Boolean): VerifyState {
         val cs = readCallStateSafe()
+        val a11yConfirmed = voipA11yClickedSessionId == session.sessionId && voipA11yClickedIsAnswer == isAnswer
 
         // P0 挂断核验：通话中态（isSecondaryInCall）绝不能以 isNotificationStillRinging == false 误判为已挂断
         if (session.isSecondaryInCall && !isAnswer) {
             if (session.isCarrierCall && cs != -1) {
                 return if (cs == TelephonyManager.CALL_STATE_IDLE) VerifyState.REACHED else VerifyState.NOT_REACHED
+            }
+            if (!session.isCarrierCall && a11yConfirmed && !isAudioInCall()) {
+                return VerifyState.REACHED
             }
             val ongoingActive = isOngoingNotificationStillActive(session)
             return when (ongoingActive) {
@@ -1628,12 +1671,19 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             if (!isAnswer && cs == TelephonyManager.CALL_STATE_IDLE) return VerifyState.REACHED
         }
 
+        // VoIP（微信等）接听严格核验：通知横幅被拉起页面冲掉不等于已接通，必须有真实通话音频、通话中通知或无障碍成功点按佐证
+        if (!session.isCarrierCall && isAnswer) {
+            if (a11yConfirmed || findActiveOngoingSbn(session) != null || isAudioInCall()) {
+                return VerifyState.REACHED
+            }
+            return VerifyState.NOT_REACHED
+        }
+
         return when (stillRinging) {
             false -> {
                 // 原响铃通知消失或已变成通话中常驻通知。
                 when {
                     !isAnswer -> VerifyState.REACHED
-                    !session.isCarrierCall -> VerifyState.REACHED
                     cs == TelephonyManager.CALL_STATE_OFFHOOK -> VerifyState.REACHED
                     // 没有 READ_PHONE_STATE 时，用公共 AudioManager 模式做旁证：
                     // 接听后系统会切到 MODE_IN_CALL；若仍为响铃/普通模式则不能算成功。
@@ -1643,6 +1693,8 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             }
             true -> {
                 if (!isAnswer && session.isCarrierCall && cs == TelephonyManager.CALL_STATE_IDLE) {
+                    VerifyState.REACHED
+                } else if (!isAnswer && !session.isCarrierCall && a11yConfirmed) {
                     VerifyState.REACHED
                 } else {
                     VerifyState.NOT_REACHED
@@ -2267,6 +2319,19 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     fun refreshCalibrationTuning() {
         fusionEngine.updateTuning(currentImuTuning())
         OverlayEventBus.post("个人校准参数已生效（重力极性 ${if (prefs.gravityPolaritySign > 0) "+1" else "-1"}，IMU 极性 ${if (prefs.imuPolaritySign > 0) "+1" else "-1"}）")
+    }
+
+    /** 从配置文件恢复存档后调用，将校准模板、重力中点、模型与全部外观/传感参数立即热加载到内存。 */
+    fun reloadFromBackup() {
+        if (!initialized) return
+        val restoredMode = com.gripsense.caller.engine.HandModelMode.fromName(prefs.handModelModeName)
+        com.gripsense.caller.engine.HandModelModeRegistry.mode = restoredMode
+        ShizukuManager.applyHandModelMode(restoredMode)
+        postureModel.restore(prefs.loadPosturePrototypes())
+        fusionEngine.updateTuning(currentImuTuning())
+        refreshAllRuntimeSettings()
+        refreshPrivacySettingNow()
+        syncTelemetryWindowVisibility()
     }
 
     fun isOverlayShowingForUi(): Boolean = overlayController.isShowing()

@@ -168,6 +168,27 @@ class PrefsRepository(context: Context) {
             prefs.edit().putBoolean(KEY_AUTO_AVOID_CAMERA, value).apply()
         }
 
+    /** 实验功能：微信/第三方 VoIP 语音与视频来电联动（关闭后仅接管系统电话） */
+    var voipWechatEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VOIP_WECHAT_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_VOIP_WECHAT_ENABLED, value).apply()
+        }
+
+    /** 实验功能：微信/应用分身来电识别 */
+    var cloneAppSupportEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CLONE_APP_SUPPORT_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CLONE_APP_SUPPORT_ENABLED, value).apply()
+        }
+
+    /** 实验功能：微信/VoIP 无障碍自动识别屏幕按钮接听/挂断 */
+    var voipAccessibilityAssistEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VOIP_A11Y_ASSIST_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_VOIP_A11Y_ASSIST_ENABLED, value).apply()
+        }
+
     var blacklistPackages: MutableSet<String>
         get() = HashSet(prefs.getStringSet(KEY_BLACKLIST, emptySet()) ?: emptySet())
         set(value) {
@@ -419,6 +440,9 @@ class PrefsRepository(context: Context) {
         private const val KEY_TELEMETRY = "telemetry_enabled"
         private const val KEY_PALM_Y_OFFSET = "palm_y_offset_dp"
         private const val KEY_AUTO_AVOID_CAMERA = "auto_avoid_camera_game"
+        private const val KEY_VOIP_WECHAT_ENABLED = "voip_wechat_enabled"
+        private const val KEY_CLONE_APP_SUPPORT_ENABLED = "clone_app_support_enabled"
+        private const val KEY_VOIP_A11Y_ASSIST_ENABLED = "voip_a11y_assist_enabled"
         private const val KEY_BLACKLIST = "foreground_blacklist"
         private const val KEY_IMU_POLARITY = "imu_polarity_sign"
         private const val KEY_GRAVITY_BIAS = "gravity_roll_bias_rad"
