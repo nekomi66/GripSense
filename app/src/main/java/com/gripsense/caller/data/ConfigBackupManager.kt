@@ -295,40 +295,78 @@ object ConfigBackupManager {
         )
     }
 
+    private val ioPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "gripsense-backup-io").apply { isDaemon = true }
+    }
+
     fun writeToUri(context: Context, uri: Uri, json: String): Boolean {
+        val appCtx = context.applicationContext ?: context
+        val bytes = json.toByteArray(Charsets.UTF_8)
+        val future = ioPool.submit<Boolean> {
+            try {
+                // 优先使用标准 "w" 模式，避免部分国产 ROM 的 DocumentsProvider 在 "wt" 模式下发生 Binder 挂起/卡死
+                val os = try {
+                    appCtx.contentResolver.openOutputStream(uri, "w")
+                } catch (_: Throwable) {
+                    appCtx.contentResolver.openOutputStream(uri)
+                } ?: return@submit false
+                os.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                }
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
         return try {
-            context.contentResolver.openOutputStream(uri, "wt")?.use { os ->
-                os.write(json.toByteArray(Charsets.UTF_8))
-                os.flush()
-            } ?: return false
-            true
+            future.get(8L, java.util.concurrent.TimeUnit.SECONDS)
         } catch (_: Throwable) {
+            future.cancel(true)
             false
         }
     }
 
     fun readFromUri(context: Context, uri: Uri): String? {
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { ins ->
-                val bytes = ins.readBytes()
-                if (bytes.size > MAX_IMPORT_BYTES) return null
-                String(bytes, Charsets.UTF_8)
+        val appCtx = context.applicationContext ?: context
+        val future = ioPool.submit<String?> {
+            try {
+                appCtx.contentResolver.openInputStream(uri)?.use { ins ->
+                    val buf = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = ins.read(chunk)
+                        if (n <= 0) break
+                        total += n
+                        if (total > MAX_IMPORT_BYTES) return@submit null
+                        buf.write(chunk, 0, n)
+                    }
+                    String(buf.toByteArray(), Charsets.UTF_8)
+                }
+            } catch (_: Throwable) {
+                null
             }
+        }
+        return try {
+            future.get(8L, java.util.concurrent.TimeUnit.SECONDS)
         } catch (_: Throwable) {
+            future.cancel(true)
             null
         }
     }
 
     fun createShareIntent(context: Context, json: String): Intent? {
         return try {
-            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return null
+            val appCtx = context.applicationContext ?: context
+            val dir = appCtx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return null
             if (!dir.exists()) dir.mkdirs()
             // 清理旧的临时备份文件，避免堆积
             dir.listFiles { f -> f.isFile && f.name.startsWith("GripSense-Config-") && f.name.endsWith(".json") }
                 ?.forEach { runCatching { it.delete() } }
             val outFile = File(dir, defaultBackupFileName())
             outFile.writeText(json, Charsets.UTF_8)
-            val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.files", outFile)
+            val contentUri = FileProvider.getUriForFile(appCtx, "${appCtx.packageName}.files", outFile)
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/json"
                 putExtra(Intent.EXTRA_STREAM, contentUri)

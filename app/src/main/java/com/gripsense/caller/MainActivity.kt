@@ -152,42 +152,86 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Volatile
+    private var configIoInFlight: Boolean = false
+
+    private val backupIoExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "gripsense-cfg-ui-io").apply { isDaemon = true }
+    }
+
     private val exportConfigLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri == null) return@registerForActivityResult
-        val json = com.gripsense.caller.data.ConfigBackupManager.exportToJson(prefs, currentVersionName())
-        val ok = com.gripsense.caller.data.ConfigBackupManager.writeToUri(this, uri, json)
-        Toast.makeText(
-            this,
-            if (ok) "配置与校准存档已保存到指定路径" else "保存失败，请检查目录权限",
-            Toast.LENGTH_LONG
-        ).show()
+        if (configIoInFlight) {
+            Toast.makeText(this, "正在处理配置文件，请稍候…", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
+        }
+        configIoInFlight = true
+        val appCtx = applicationContext
+        val ver = currentVersionName()
+        Toast.makeText(this, "正在保存配置文件…", Toast.LENGTH_SHORT).show()
+        backupIoExecutor.execute {
+            val ok = try {
+                val json = com.gripsense.caller.data.ConfigBackupManager.exportToJson(prefs, ver)
+                com.gripsense.caller.data.ConfigBackupManager.writeToUri(appCtx, uri, json)
+            } catch (_: Throwable) {
+                false
+            } finally {
+                configIoInFlight = false
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                Toast.makeText(
+                    this,
+                    if (ok) "配置与校准存档已保存到指定路径" else "保存失败或超时，请改用「分享配置」保存",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     private val importConfigLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@registerForActivityResult
-        val raw = com.gripsense.caller.data.ConfigBackupManager.readFromUri(this, uri)
-        if (raw.isNullOrBlank()) {
-            Toast.makeText(this, "无法读取所选配置文件（或文件超过 1MB）", Toast.LENGTH_LONG).show()
+        if (configIoInFlight) {
+            Toast.makeText(this, "正在处理配置文件，请稍候…", Toast.LENGTH_SHORT).show()
             return@registerForActivityResult
         }
-        try {
-            val summary = com.gripsense.caller.data.ConfigBackupManager.importFromJson(raw, prefs)
-            CallRuntime.reloadFromBackup()
-            refreshUiAfterConfigRestore()
-            val calibInfo = if (summary.calibrationRestored) {
-                "，校准模板 左${summary.leftTemplateCount}/右${summary.rightTemplateCount}"
-            } else ""
-            Toast.makeText(
-                this,
-                "已恢复 ${summary.settingsCount} 项参数设置$calibInfo，并立即生效！",
-                Toast.LENGTH_LONG
-            ).show()
-        } catch (t: Throwable) {
-            Toast.makeText(this, "恢复失败：${t.message ?: "文件格式无效"}", Toast.LENGTH_LONG).show()
+        configIoInFlight = true
+        val appCtx = applicationContext
+        Toast.makeText(this, "正在读取配置文件…", Toast.LENGTH_SHORT).show()
+        backupIoExecutor.execute {
+            val raw = try {
+                com.gripsense.caller.data.ConfigBackupManager.readFromUri(appCtx, uri)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                configIoInFlight = false
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (raw.isNullOrBlank()) {
+                    Toast.makeText(this, "无法读取所选配置文件（或超时/文件超过 1MB）", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                try {
+                    val summary = com.gripsense.caller.data.ConfigBackupManager.importFromJson(raw, prefs)
+                    CallRuntime.reloadFromBackup()
+                    refreshUiAfterConfigRestore()
+                    val calibInfo = if (summary.calibrationRestored) {
+                        "，校准模板 左${summary.leftTemplateCount}/右${summary.rightTemplateCount}"
+                    } else ""
+                    Toast.makeText(
+                        this,
+                        "已恢复 ${summary.settingsCount} 项参数设置$calibInfo，并立即生效！",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (t: Throwable) {
+                    Toast.makeText(this, "恢复失败：${t.message ?: "文件格式无效"}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -286,6 +330,10 @@ class MainActivity : AppCompatActivity() {
             openBugFeedbackEmail()
         }
         findViewById<View>(R.id.btnExportConfig).setOnClickListener {
+            if (configIoInFlight) {
+                Toast.makeText(this, "正在处理配置文件，请稍候…", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             try {
                 exportConfigLauncher.launch(com.gripsense.caller.data.ConfigBackupManager.defaultBackupFileName())
             } catch (_: Throwable) {
@@ -293,15 +341,41 @@ class MainActivity : AppCompatActivity() {
             }
         }
         findViewById<View>(R.id.btnShareConfig).setOnClickListener {
-            val json = com.gripsense.caller.data.ConfigBackupManager.exportToJson(prefs, currentVersionName())
-            val shareIntent = com.gripsense.caller.data.ConfigBackupManager.createShareIntent(this, json)
-            if (shareIntent != null) {
-                startActivity(shareIntent)
-            } else {
-                Toast.makeText(this, "生成分享文件失败", Toast.LENGTH_SHORT).show()
+            if (configIoInFlight) {
+                Toast.makeText(this, "正在处理配置文件，请稍候…", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            configIoInFlight = true
+            val appCtx = applicationContext
+            val ver = currentVersionName()
+            backupIoExecutor.execute {
+                val shareIntent = try {
+                    val json = com.gripsense.caller.data.ConfigBackupManager.exportToJson(prefs, ver)
+                    com.gripsense.caller.data.ConfigBackupManager.createShareIntent(appCtx, json)
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    configIoInFlight = false
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (shareIntent != null) {
+                        try {
+                            startActivity(shareIntent)
+                        } catch (_: Throwable) {
+                            Toast.makeText(this, "未找到可用的分享应用", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        Toast.makeText(this, "生成分享文件失败", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
         findViewById<View>(R.id.btnImportConfig).setOnClickListener {
+            if (configIoInFlight) {
+                Toast.makeText(this, "正在处理配置文件，请稍候…", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             try {
                 importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             } catch (_: Throwable) {
