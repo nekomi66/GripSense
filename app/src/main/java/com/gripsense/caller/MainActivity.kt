@@ -1172,9 +1172,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private data class InstalledAppItem(
+        val packageName: String,
+        val label: String,
+        val isSystem: Boolean
+    )
+
     private fun setupBlacklistEditor() {
         val input = findViewById<EditText>(R.id.etBlacklistInput)
         updateBlacklistText()
+        findViewById<View>(R.id.btnPickBlacklistApps).setOnClickListener {
+            openInstalledAppPickerDialog()
+        }
         findViewById<View>(R.id.btnAddBlacklist).setOnClickListener {
             val pkg = input.text.toString().trim()
             if (pkg.isEmpty() || !pkg.contains('.')) {
@@ -1193,9 +1202,295 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openInstalledAppPickerDialog() {
+        val btn = findViewById<View>(R.id.btnPickBlacklistApps)
+        btn.isEnabled = false
+        Toast.makeText(this, "正在读取本机已安装应用列表…", Toast.LENGTH_SHORT).show()
+        val appCtx = applicationContext
+        val currentSelected = LinkedHashSet(prefs.blacklistPackages)
+        val selfPkg = packageName
+
+        backupIoExecutor.execute {
+            val items = loadInstalledAppsList(appCtx, selfPkg)
+            runOnUiThread {
+                btn.isEnabled = true
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (items.isEmpty()) {
+                    Toast.makeText(this, "未读取到已安装应用，可在系统权限管理中允许「读取应用列表」或手动输入包名", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                showInstalledAppPickerDialog(items, currentSelected)
+            }
+        }
+    }
+
+    private fun loadInstalledAppsList(context: Context, selfPkg: String): List<InstalledAppItem> {
+        val pm = context.packageManager
+        val map = LinkedHashMap<String, InstalledAppItem>()
+        try {
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolved = pm.queryIntentActivities(launcherIntent, 0)
+            for (ri in resolved) {
+                val ai = ri.activityInfo?.applicationInfo ?: continue
+                val pkg = ai.packageName ?: continue
+                if (pkg == selfPkg || map.containsKey(pkg)) continue
+                val label = runCatching { ri.loadLabel(pm).toString().trim() }.getOrNull().orEmpty().ifBlank { pkg }
+                val isSys = (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                    (ai.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                map[pkg] = InstalledAppItem(pkg, label, isSys)
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val installed = pm.getInstalledApplications(0)
+            for (ai in installed) {
+                val pkg = ai.packageName ?: continue
+                if (pkg == selfPkg || map.containsKey(pkg)) continue
+                val label = runCatching { pm.getApplicationLabel(ai).toString().trim() }.getOrNull().orEmpty().ifBlank { pkg }
+                val isSys = (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                    (ai.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                map[pkg] = InstalledAppItem(pkg, label, isSys)
+            }
+        } catch (_: Throwable) {
+        }
+        return map.values.sortedWith(
+            compareBy<InstalledAppItem> { it.isSystem }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+        )
+    }
+
+    private fun showInstalledAppPickerDialog(
+        allItems: List<InstalledAppItem>,
+        selectedSet: MutableSet<String>
+    ) {
+        val pm = packageManager
+        val iconCache = HashMap<String, android.graphics.drawable.Drawable?>()
+        var query = ""
+        var showSystem = false
+        val filtered = ArrayList<InstalledAppItem>()
+
+        val searchBox = EditText(this).apply {
+            hint = "搜索应用名或包名…"
+            setSingleLine(true)
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_segment_track)
+            textSize = 13.5f
+        }
+        val cbSystem = android.widget.CheckBox(this).apply {
+            text = "显示系统应用"
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+        }
+        val tvCount = TextView(this).apply {
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.apple_blue))
+        }
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6f), 0, dp(4f))
+            addView(cbSystem, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(tvCount)
+        }
+
+        val adapter = object : android.widget.BaseAdapter() {
+            override fun getCount(): Int = filtered.size
+            override fun getItem(position: Int): InstalledAppItem = filtered[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View {
+                val row = (convertView as? LinearLayout) ?: LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+                    val iv = ImageView(this@MainActivity).apply {
+                        id = android.R.id.icon
+                        layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f) }
+                    }
+                    val textCol = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        addView(TextView(this@MainActivity).apply {
+                            id = android.R.id.text1
+                            textSize = 14f
+                            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                        })
+                        addView(TextView(this@MainActivity).apply {
+                            id = android.R.id.text2
+                            textSize = 11.5f
+                            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                        })
+                    }
+                    val cb = android.widget.CheckBox(this@MainActivity).apply {
+                        id = android.R.id.checkbox
+                        isClickable = false
+                        isFocusable = false
+                    }
+                    addView(iv)
+                    addView(textCol)
+                    addView(cb)
+                }
+                val item = filtered[position]
+                val iv = row.findViewById<ImageView>(android.R.id.icon)
+                val tv1 = row.findViewById<TextView>(android.R.id.text1)
+                val tv2 = row.findViewById<TextView>(android.R.id.text2)
+                val cb = row.findViewById<android.widget.CheckBox>(android.R.id.checkbox)
+
+                tv1.text = item.label
+                tv2.text = item.packageName
+                cb.isChecked = selectedSet.contains(item.packageName)
+                val icon = iconCache.getOrPut(item.packageName) {
+                    runCatching { pm.getApplicationIcon(item.packageName) }.getOrNull()
+                }
+                if (icon != null) {
+                    iv.setImageDrawable(icon)
+                } else {
+                    iv.setImageResource(R.drawable.ic_call_24)
+                }
+                return row
+            }
+        }
+
+        fun rebuildList() {
+            val q = query.trim().lowercase(Locale.ROOT)
+            filtered.clear()
+            for (item in allItems) {
+                val isSel = selectedSet.contains(item.packageName)
+                if (!showSystem && item.isSystem && !isSel) continue
+                if (q.isNotEmpty() &&
+                    !item.label.lowercase(Locale.ROOT).contains(q) &&
+                    !item.packageName.lowercase(Locale.ROOT).contains(q)
+                ) continue
+                filtered.add(item)
+            }
+            filtered.sortWith(
+                compareByDescending<InstalledAppItem> { selectedSet.contains(it.packageName) }
+                    .thenBy { it.isSystem }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+            )
+            tvCount.text = "已选 ${selectedSet.size} 个"
+            adapter.notifyDataSetChanged()
+        }
+
+        val listView = android.widget.ListView(this).apply {
+            this.adapter = adapter
+            divider = null
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(360f))
+            setOnItemClickListener { _, _, position, _ ->
+                val item = filtered.getOrNull(position) ?: return@setOnItemClickListener
+                if (!selectedSet.remove(item.packageName)) {
+                    selectedSet.add(item.packageName)
+                }
+                tvCount.text = "已选 ${selectedSet.size} 个"
+                adapter.notifyDataSetChanged()
+            }
+        }
+
+        searchBox.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                query = s?.toString().orEmpty()
+                rebuildList()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        cbSystem.setOnCheckedChangeListener { _, isChecked ->
+            showSystem = isChecked
+            rebuildList()
+        }
+
+        rebuildList()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18f), dp(10f), dp(18f), dp(4f))
+            addView(searchBox)
+            addView(topBar)
+            addView(listView)
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("选择不再弹出智感胶囊的应用")
+            .setView(root)
+            .setPositiveButton("保存名单") { _, _ ->
+                prefs.blacklistPackages = LinkedHashSet(selectedSet)
+                updateBlacklistText()
+                Toast.makeText(this, "已更新名单（共 ${selectedSet.size} 个应用）", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     private fun updateBlacklistText() {
-        val set = prefs.blacklistPackages
-        tvBlacklistList.text = if (set.isEmpty()) "黑名单为空（模拟会话不触发避让）" else "黑名单：${set.joinToString("、")}"
+        val set = prefs.blacklistPackages.sorted()
+        val container = findViewById<LinearLayout>(R.id.blacklistAppsContainer)
+        container.removeAllViews()
+        if (set.isEmpty()) {
+            tvBlacklistList.text = "当前名单为空（打开所有应用时均正常弹出胶囊；模拟演示不受名单限制）"
+            return
+        }
+        tvBlacklistList.text = "已加入名单（共 ${set.size} 个，点击右侧可单独移除）："
+        val pm = packageManager
+        for ((idx, pkg) in set.withIndex()) {
+            val appLabel = runCatching {
+                val ai = pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(ai).toString().trim()
+            }.getOrNull().orEmpty().ifBlank { pkg }
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(10f), dp(7f), dp(6f), dp(7f))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(10f).toFloat()
+                    setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_container_highest))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) topMargin = dp(6f)
+                }
+            }
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(this@MainActivity).apply {
+                    text = appLabel
+                    textSize = 13f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                if (appLabel != pkg) {
+                    addView(TextView(this@MainActivity).apply {
+                        text = pkg
+                        textSize = 11f
+                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                }
+            }
+            val removeBtn = TextView(this).apply {
+                text = "移除"
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.apple_red))
+                setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+                setOnClickListener {
+                    val next = prefs.blacklistPackages
+                    next.remove(pkg)
+                    prefs.blacklistPackages = next
+                    updateBlacklistText()
+                }
+            }
+            row.addView(textCol)
+            row.addView(removeBtn)
+            container.addView(row)
+        }
     }
 
     private var quickLearnRunning = false

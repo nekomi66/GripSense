@@ -682,6 +682,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
     private fun handlePostedStatusBarNotification(sbn: StatusBarNotification) {
         val n = sbn.notification ?: return
+        if (prefs.blacklistPackages.contains(sbn.packageName)) return
         val isCarrierPkg = parser.isCarrierPackage(sbn.packageName)
         if (!isCarrierPkg && !prefs.voipWechatEnabled) return
 
