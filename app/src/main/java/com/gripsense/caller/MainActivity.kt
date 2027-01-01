@@ -797,7 +797,57 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupSkinSelector() {
+        renderBundleChips()
         renderSkinChips()
+    }
+
+    private data class SkinBundle(
+        val name: String, val skin: CapsuleSkinPreset, val material: String,
+        val corner: String, val edge: String, val shadow: String, val button: String
+    )
+
+    private val skinBundles = listOf(
+        SkinBundle("樱花糖果", CapsuleSkinPreset.SAKURA, "LIQUID", "PILL", "STRONG", "STD", "SOFT"),
+        SkinBundle("暗夜霓虹", CapsuleSkinPreset.CYBER_NEON, "FROSTED", "SOFT", "STRONG", "STRONG", "FILL"),
+        SkinBundle("极简白瓷", CapsuleSkinPreset.OBSIDIAN, "SOLID", "SQUARE", "OFF", "STD", "OUTLINE"),
+        SkinBundle("深海琉璃", CapsuleSkinPreset.OCEAN, "LIQUID", "ROUND", "STD", "STRONG", "FILL")
+    )
+
+    /** 一键套装：同时设定配色 / 材质 / 圆角 / 边框 / 投影 / 按键样式。 */
+    private fun renderBundleChips() {
+        val box = findViewById<LinearLayout>(R.id.skinBundleContainer) ?: return
+        box.removeAllViews()
+        val stroke = UiStyle.color(this, R.attr.gsAccent)
+        val text = UiStyle.color(this, R.attr.gsAccent)
+        for ((idx, b) in skinBundles.withIndex()) {
+            val chip = TextView(this).apply {
+                this.text = b.name
+                textSize = 12.5f
+                setTextColor(text)
+                setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { if (idx > 0) marginStart = dp(8f) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(999f).toFloat()
+                    setColor(Color.TRANSPARENT)
+                    setStroke(maxOf(1, dp(1f)), stroke)
+                }
+                setOnClickListener { v ->
+                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    prefs.capsuleSkinPreset = b.skin
+                    prefs.materialModeName = b.material
+                    prefs.capsuleCornerName = b.corner
+                    prefs.capsuleEdgeName = b.edge
+                    prefs.capsuleShadowName = b.shadow
+                    prefs.capsuleButtonStyleName = b.button
+                    CallRuntime.refreshAllRuntimeSettings()
+                    refreshUiAfterConfigRestore()
+                    Toast.makeText(this@MainActivity, "已应用套装「${b.name}」", Toast.LENGTH_SHORT).show()
+                }
+            }
+            box.addView(chip)
+        }
     }
 
     private fun renderSkinChips() {
@@ -875,18 +925,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderCustomColorSwatches() {
         customColorSwatchContainer.removeAllViews()
-        val swatches = intArrayOf(
-            0xFF007AFF.toInt(),
-            0xFF5856D6.toInt(),
-            0xFFAF52DE.toInt(),
-            0xFFFF2D55.toInt(),
-            0xFFFF3B30.toInt(),
-            0xFFFF9500.toInt(),
-            0xFFFFCC00.toInt(),
-            0xFF34C759.toInt(),
-            0xFF00C7BE.toInt(),
-            0xFF1C1C1E.toInt()
-        )
+        val swatches = com.gripsense.caller.ui.ColorPaletteDialog.PRESETS.copyOfRange(0, 12)
         val isCustom = prefs.capsuleSkinPreset == CapsuleSkinPreset.CUSTOM
         val currentRgb = prefs.capsuleCustomTintColor and 0x00FFFFFF
         val ringColor = UiStyle.color(this, R.attr.gsAccent)
@@ -933,33 +972,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCustomHexColorDialog(title: String, initialColor: Int, onApply: (Int) -> Unit) {
-        val currentHex = String.format(Locale.US, "#%06X", 0xFFFFFF and initialColor)
-        val input = EditText(this).apply {
-            hint = "如 #3B82F6 或 #FF6B9D"
-            setText(currentHex)
-            setSelection(text.length)
-            setSingleLine(true)
-            setPadding(dp(18f), dp(14f), dp(18f), dp(14f))
-        }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20f), dp(8f), dp(20f), dp(4f))
-            addView(input)
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("$title（HEX）")
-            .setMessage("输入 6 位十六进制颜色值，确认后自动切换为「自定义」皮肤并实时生效。")
-            .setView(container)
-            .setPositiveButton("应用") { _, _ ->
-                val raw = input.text.toString().trim().removePrefix("#")
-                if (!raw.matches(Regex("^[0-9a-fA-F]{6}$"))) {
-                    Toast.makeText(this, "颜色格式无效，请输入如 #3B82F6 的 6 位 HEX 值", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                onApply(Color.parseColor("#$raw"))
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        com.gripsense.caller.ui.ColorPaletteDialog.show(this, title, initialColor, onApply)
     }
 
     private fun setupAlwaysOnSensorSwitch() {

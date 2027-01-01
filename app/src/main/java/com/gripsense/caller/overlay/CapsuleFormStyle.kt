@@ -11,7 +11,7 @@ package com.gripsense.caller.overlay
  * 7. PUCK：134dp 贴边半圆盘
  * 8. RIBBON：30dp 双段侧条（系统绿接听 / 系统红拒接）
  * 9. CARD：236dp 来电名片（药丸动作键）
- * 10. WAVE：72dp 声波律动
+ * 10. WAVE：92dp 声波律动
  */
 enum class CapsuleFormStyle(
     val prefValue: String,
@@ -66,7 +66,7 @@ enum class CapsuleFormStyle(
     WAVE(
         prefValue = "WAVE",
         label = "声波律动",
-        description = "72dp 声波律动：头像与姓名下方是 7 根错相律动的声波竖条，紧凑双键横排，适合音频与通话场景。"
+        description = "92dp 声波律动：头像与姓名下方是 7 根错相律动的声波竖条，紧凑双键横排，适合音频与通话场景。"
     );
 
     companion object {

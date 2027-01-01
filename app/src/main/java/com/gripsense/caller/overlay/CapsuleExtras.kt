@@ -138,7 +138,7 @@ object CapsuleMetrics {
         CapsuleFormStyle.PUCK -> ScreenMetricsUtil.dp(context, 134f)
         CapsuleFormStyle.RIBBON -> ScreenMetricsUtil.dp(context, 30f)
         CapsuleFormStyle.CARD -> ScreenMetricsUtil.dp(context, 236f)
-        CapsuleFormStyle.WAVE -> ScreenMetricsUtil.dp(context, 72f)
+        CapsuleFormStyle.WAVE -> ScreenMetricsUtil.dp(context, 92f)
     }
 
     /** 尺寸缩放后的主体宽度（px）；Ribbon 仅来电态使用侧条宽度，通话中回落经典三键。 */
