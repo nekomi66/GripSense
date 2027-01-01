@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- 夜间 Base 完整保留原版夜间 Material3 色角色（颜色引用自带 values-night 静态色）。 -->
     <style name="Theme.GripSenseCaller.Base" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/apple_blue</item>
@@ -78,7 +78,7 @@
         <item name="gsConsoleRadius">12dp</item>
         <item name="gsIsHarmony">true</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
     </style>
     <style name="Theme.GripSenseCaller.Style2" parent="Theme.GripSenseCaller.Base">
         <item name="gsBgPage">@color/ap_bg_page</item>
@@ -112,7 +112,7 @@
         <item name="gsConsoleRadius">10dp</item>
         <item name="gsIsHarmony">false</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
     </style>
     <style name="Theme.GripSenseCaller" parent="Theme.GripSenseCaller.Style2" />
 </resources>

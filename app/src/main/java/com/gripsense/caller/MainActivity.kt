@@ -3120,6 +3120,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag") // 仅 API<33 走无 flag 重载，该 flag 在旧系统不存在
     private fun registerDownloadReceiver() {
         if (downloadReceiverRegistered) return
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
