@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Clean light palette: quiet surfaces, one confident blue accent. -->
+    <!-- 静态基础色（供非主题上下文回退使用；界面颜色优先走主题属性 ?attr/gs*） -->
+    <color name="harmony_blue">#0A59F7</color>
+    <color name="harmony_brand_red">#C7000B</color>
+    <color name="harmony_jade">#00A389</color>
+
     <color name="bg_page">#F5F5F7</color>
     <color name="card_bg">#FFFFFF</color>
     <color name="card_stroke">#0F000000</color>
@@ -23,6 +27,7 @@
 
     <color name="segment_bg">#EAEAEF</color>
     <color name="segment_selected">#FFFFFF</color>
+    <color name="segment_selected_text">#111114</color>
     <color name="secondary_btn_bg">#E8F1FF</color>
     <color name="hairline">#E2E2E7</color>
     <color name="brand_green">#007AFF</color>
@@ -34,10 +39,54 @@
     <color name="header_start">#007AFF</color>
     <color name="header_center">#007AFF</color>
     <color name="header_end">#007AFF</color>
-    <!-- The activity draws edge to edge; bars are transparent and the page owns its insets. -->
     <color name="status_bar_color">#00000000</color>
     <color name="nav_bar_color">#00000000</color>
     <color name="pill_bg">#E8F1FF</color>
     <color name="pill_text">#007AFF</color>
     <color name="cal_pad_bg">#E6F1FF</color>
+    <!-- 融合后：原「原风格」令牌全部对齐 Apple HIG 调色板，两种风格共用同一套观感 -->
+    <color name="hm_bg_page">#F2F2F7</color>
+    <color name="hm_card_bg">#FFFFFF</color>
+    <color name="hm_card_stroke">#14000000</color>
+    <color name="hm_surface">#F2F2F7</color>
+    <color name="hm_text_primary">#FF1C1C1E</color>
+    <color name="hm_text_secondary">#636366</color>
+    <color name="hm_accent">#007AFF</color>
+    <color name="hm_accent_soft">#E6F1FF</color>
+    <color name="hm_green">#34C759</color>
+    <color name="hm_red">#FF3B30</color>
+    <color name="hm_hairline">#E5E5EA</color>
+    <color name="hm_segment_bg">#E9E9EE</color>
+    <color name="hm_segment_selected_bg">#FFFFFF</color>
+    <color name="hm_segment_selected_text">#1C1C1E</color>
+    <color name="hm_primary_cta">#007AFF</color>
+    <color name="hm_pill_text">#0066CC</color>
+    <color name="hm_aurora_a">#007AFF</color>
+    <color name="hm_aurora_b">#5AC8FA</color>
+    <color name="hm_aurora_c">#AF52DE</color>
+    <!-- 胶囊内部对比度修正（实算，见 README 3.6） -->
+    <color name="capsule_accept">#1F9345</color>
+    <color name="capsule_accept_start">#26A34B</color>
+    <color name="capsule_decline">#C9302C</color>
+    <color name="capsule_decline_start">#E24036</color>
+    <color name="ap_bg_page">#F5F5F7</color>
+    <color name="ap_card_bg">#FFFFFF</color>
+    <color name="ap_card_stroke">#0F000000</color>
+    <color name="ap_surface">#F2F2F7</color>
+    <color name="ap_text_primary">#111114</color>
+    <color name="ap_text_secondary">#63636A</color>
+    <color name="ap_accent">#007AFF</color>
+    <color name="ap_accent_soft">#E6F1FF</color>
+    <color name="ap_green">#34C759</color>
+    <color name="ap_red">#FF3B30</color>
+    <color name="ap_hairline">#E2E2E7</color>
+    <color name="ap_segment_bg">#EAEAEF</color>
+    <color name="ap_segment_selected_bg">#FFFFFF</color>
+    <color name="ap_segment_selected_text">#111114</color>
+    <color name="ap_primary_cta">#007AFF</color>
+    <color name="ap_pill_text">#007AFF</color>
+    <color name="ap_aurora_a">#007AFF</color>
+    <color name="ap_aurora_b">#5AC8FA</color>
+    <color name="ap_aurora_c">#AF52DE</color>
+    <color name="ap_switch_track">#E4E4EA</color>
 </resources>

@@ -554,6 +554,30 @@ object ShizukuManager {
         proxy.setTouchTransform(t.swapAxes, t.invertX, t.invertY, t.scaleX, t.offsetX, t.scaleY, t.offsetY)
     }
 
+    /**
+     * 个人训练数据采集：同步调用 UserService 排空样本（仅限在后台工作线程调用！）。
+     * 返回 null 表示 Shizuku 远端服务当前不可用，主进程应回退到本地 UI 触点采集。
+     */
+    /** 用户主动开启个人训练数据采集时，确保远端全局触控流处于运行状态（后台线程调用）。 */
+    fun ensureTouchMonitorRunningForTraining() {
+        val svc = remoteService ?: return
+        ioExecutor.execute {
+            try {
+                if (!svc.isTouchMonitorRunning) svc.startTouchMonitor()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun syncExchangeTrainingData(configJson: String): List<String>? {
+        val s = remoteService ?: return null
+        return try {
+            s.exchangeTrainingData(configJson)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun setKeyboardVisibleToProbe(visible: Boolean) {
         val s = remoteService ?: return
         ioExecutor.execute {

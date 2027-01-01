@@ -67,6 +67,9 @@ class TouchFeatureExtractor {
         var segStartIndex: Int = 0
         var segDirectionY: Int = 0
         var lastMicroMs: Long = 0L
+        var lastModelMs: Long = 0L
+        var lastModelX: Float = -1f
+        var lastModelY: Float = -1f
         var suppressed: Boolean = false
     }
 
@@ -171,8 +174,35 @@ class TouchFeatureExtractor {
     /** 测试可显式指定模型实例以隔离全局状态；生产环境为 null 时自动读取注册表后台加载好的模型。 */
     var explicitBundledModel: BundledHandModel? = null
 
+    /** 测试可显式指定灵序模型实例；生产环境为 null 时自动读取 LingSeqModelRegistry。 */
+    var explicitLingSeqModel: LingSeqModel? = null
+
     private val activeBundledModel: BundledHandModel?
         get() = explicitBundledModel ?: BundledHandModelRegistry.model
+
+    private val activeLingSeqModel: LingSeqModel?
+        get() = explicitLingSeqModel ?: LingSeqModelRegistry.model
+
+    /** 灵序模型在手指滑动途中对近窗实时微段的方向累加器（让模型在抬手前就参与判断）。 */
+    private val liveModelAcc = DecayingAccumulator(tauMs = 2_200.0)
+
+    /** 上次看到的模型档位；切换档位时清空旧模型子轨迹/微窗累加器，防止旧模型分数混入新模型。 */
+    private var lastSeenModelMode: HandModelMode = HandModelModeRegistry.mode
+
+    private fun clearModelAccumulatorsIfModeChanged() {
+        val cur = HandModelModeRegistry.mode
+        if (cur != lastSeenModelMode) {
+            lastSeenModelMode = cur
+            segModelAcc.clear()
+            liveModelAcc.clear()
+        }
+    }
+
+    /**
+     * 个人训练数据采集钩子（实例级，纯 Kotlin 接口，无 Android 依赖）。
+     * 参数为经过坐标校正后的完整活动触点列（不按掌肉/外缘过滤，防切碎轨迹）、时间戳与屏幕像素宽高；回调内只做轻量内存操作。
+     */
+    var trainingCaptureListener: ((points: List<RawTouchPoint>, nowMs: Long, screenWidthPx: Float, screenHeightPx: Float) -> Unit)? = null
 
     // 拇指 Y 指数滑动平均（全局 + 左右手独立维护，避免换手高度串位）
     private var thumbEmaYNorm: Float = -1f
@@ -237,6 +267,7 @@ class TouchFeatureExtractor {
                 // 旧变换下的历史方向得分与新变换方向体系不同，必须一并清空防止新旧混叠
                 clickXAcc.clear()
                 segModelAcc.clear()
+                liveModelAcc.clear()
                 meanXAcc.clear()
                 startXAcc.clear()
                 arcAcc.clear()
@@ -299,6 +330,7 @@ class TouchFeatureExtractor {
         // 立即把旧记忆折半，并在键盘期间每次快照再按时间衰减
         clickXAcc.scale(0.5f, nowMs)
         segModelAcc.scale(0.5f, nowMs)
+        liveModelAcc.scale(0.5f, nowMs)
         meanXAcc.scale(0.5f, nowMs)
         startXAcc.scale(0.5f, nowMs)
         arcAcc.scale(0.5f, nowMs)
@@ -313,6 +345,7 @@ class TouchFeatureExtractor {
             val t = max(nowMs, lastEvidenceMs)
             clickXAcc.scale(f, t)
             segModelAcc.scale(f, t)
+            liveModelAcc.scale(f, t)
             meanXAcc.scale(f, t)
             startXAcc.scale(f, t)
             arcAcc.scale(f, t)
@@ -364,6 +397,7 @@ class TouchFeatureExtractor {
 
     fun onTouchFrame(points: List<RawTouchPoint>, nowMs: Long) {
         synchronized(lock) {
+            clearModelAccumulatorsIfModeChanged()
             if (keyboardVisible) {
                 if (traces.isNotEmpty() || primarySlot != -1) {
                     traces.clear()
@@ -438,6 +472,16 @@ class TouchFeatureExtractor {
                     if (primaryLast != null) abs(fp.xNorm - primaryLast.xNorm) + abs(fp.yNorm - primaryLast.yNorm) else 0f
                 }
             } else fingerPoints
+
+            // 个人训练数据采集钩子（非键盘态才走到这里；传坐标校正后的完整触点列，避免掌肉/边缘过滤把连续轨迹切碎）
+            val captureHook = trainingCaptureListener
+            if (captureHook != null) {
+                try {
+                    captureHook(effectivePoints, nowMs, screenWidthPx, screenHeightPx)
+                } catch (_: Throwable) {
+                    // 采集异常绝不能影响正常识别链路
+                }
+            }
 
             // 3. 多指打字/双手缩放抑制判定
             val wideTwoFinger = fingerPoints.size == 2 && run {
@@ -526,6 +570,7 @@ class TouchFeatureExtractor {
             }
 
             // 8. 逐指更新轨迹（主指微段特征实时计分）
+            val prevPrimarySlot = primarySlot
             var primaryFound: RawTouchPoint? = null
             for (p in thumbFingerPoints) {
                 val trace = traces[p.slot]
@@ -552,6 +597,8 @@ class TouchFeatureExtractor {
                         trace.points.clear()
                         trace.segStartIndex = 0
                         trace.segDirectionY = 0
+                        trace.lastModelX = -1f
+                        trace.lastModelY = -1f
                         trace.trackingId = p.trackingId
                         trace.points.add(tp)
                     } else if (last == null || manhattanPx(tp, last) >= screenWidthPx * 0.0008f || nowMs - last.tMs >= 65L) {
@@ -574,6 +621,10 @@ class TouchFeatureExtractor {
             if (primarySlot !in traces.keys || primaryFound == null) {
                 primarySlot = thumbFingerPoints.first().slot
                 primaryFound = thumbFingerPoints.first()
+            }
+            // 主指切换（例如换手或拇指换指）时清掉上一根手指的实时模型分，避免跨指串向
+            if (prevPrimarySlot != -1 && primarySlot != -1 && prevPrimarySlot != primarySlot) {
+                liveModelAcc.clear()
             }
 
             // 9. 更新最近触点与配对标定原始坐标（仅主指、过滤状态栏与底部导航热区）
@@ -636,6 +687,35 @@ class TouchFeatureExtractor {
         // 拇指贴近屏幕边缘外侧 15% 时的握持侧向弱证据
         if (meanXNorm < 0.15f || meanXNorm > 0.85f) {
             edgeSideAcc.add(microDir, 0.32f, nowMs)
+        }
+
+        // 灵序模型实时微窗打分：滑动途中每 ~110ms 结算近 0.75s 轨迹，让模型在抬手前就主导方向。
+        // 注意：只有自上次打分以来触点又前进了 >=1.2% 屏宽才再次计票，避免手指停住/微抖时把同一窗反复刷满权重。
+        if (HandModelModeRegistry.mode != HandModelMode.CLASSIC && nowMs - trace.lastModelMs >= 110L) {
+            trace.lastModelMs = nowMs
+            val m = activeLingSeqModel
+            if (m != null) {
+                val win = pts.filter { nowMs - it.tMs <= 750L }.takeLast(26)
+                if (win.size >= 6) {
+                    val ws = win.first()
+                    val we = win.last()
+                    val span = kotlin.math.hypot((we.xPx - ws.xPx).toDouble(), (we.yPx - ws.yPx).toDouble()).toFloat()
+                    val sinceLast = if (trace.lastModelX >= 0f) {
+                        kotlin.math.hypot((we.xPx - trace.lastModelX).toDouble(), (we.yPx - trace.lastModelY).toDouble()).toFloat()
+                    } else Float.MAX_VALUE
+                    if (span >= screenWidthPx * 0.03f && sinceLast >= screenWidthPx * 0.012f) {
+                        val wxs = FloatArray(win.size) { win[it].xNorm }
+                        val wys = FloatArray(win.size) { win[it].yNorm }
+                        try {
+                            val wScore = m.scoreScreenNormalized(wxs, wys, screenWidthPx, screenHeightPx).directionScore
+                            liveModelAcc.add(wScore, 0.85f, nowMs)
+                            trace.lastModelX = we.xPx
+                            trace.lastModelY = we.yPx
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
         }
 
         // 平滑更新拇指 Y EMA（非键盘/状态栏区，按左右侧独立维护）
@@ -727,19 +807,32 @@ class TouchFeatureExtractor {
         meanXAcc.add(meanDir, 1.25f, nowMs)
 
         // 子轨迹投票：按设置页的模型选择（HandModelModeRegistry）决定用哪个模型。
-        // BLEND=经典内置模型 0.65 + 新 HandLrModel 0.35；NEW_LR=只用新模型；
-        // CLASSIC=只用经典模型（未加载完成时临时回退新模型，避免触控通道无证据）。
+        // LING_SEQ（默认）= 灵序时序几何模型，直接输入原始有序 (xNorm, yNorm) 点列，内部自动换算物理屏宽尺度；
+        // BLEND = 灵序 0.70 + 经典内置模型 0.30；CLASSIC = 经典模型；旧枚举 NEW_LR 仅保留兼容，也导向灵序。
+        // 灵序尚未在后台加载完成时自动回退经典模型/位置先验，保证冷启动前几秒触控通道不丢证据。
         val feats16 = extractSegmentFeatures16(seg)
         val lrScore = HandLrModel.directionScore(feats16)
         val ds = activeBundledModel
-        val segScore = when (HandModelModeRegistry.mode) {
-            HandModelMode.NEW_LR -> lrScore
-            HandModelMode.CLASSIC -> ds?.segmentScore(feats16) ?: lrScore
-            HandModelMode.BLEND -> if (ds != null) {
-                (0.65f * ds.segmentScore(feats16) + 0.35f * lrScore).coerceIn(-1f, 1f)
-            } else {
-                lrScore
+        val classicScore: Float? = ds?.segmentScore(feats16)
+        val lingSeqScore: Float? = activeLingSeqModel?.let { m ->
+            val xs = FloatArray(seg.size) { seg[it].xNorm }
+            val ys = FloatArray(seg.size) { seg[it].yNorm }
+            try {
+                m.scoreScreenNormalized(xs, ys, screenWidthPx, screenHeightPx).directionScore
+            } catch (_: Throwable) {
+                null
             }
+        }
+        val segScore = when (HandModelModeRegistry.mode) {
+            HandModelMode.LING_SEQ -> lingSeqScore ?: classicScore ?: lrScore
+            HandModelMode.BLEND -> when {
+                lingSeqScore != null && classicScore != null ->
+                    (0.70f * lingSeqScore + 0.30f * classicScore).coerceIn(-1f, 1f)
+                lingSeqScore != null -> lingSeqScore
+                else -> classicScore ?: lrScore
+            }
+            HandModelMode.CLASSIC -> classicScore ?: (lingSeqScore ?: lrScore)
+            HandModelMode.NEW_LR -> lingSeqScore ?: classicScore ?: lrScore
         }
         segModelAcc.add(segScore, 1.5f, nowMs)
 
@@ -788,6 +881,7 @@ class TouchFeatureExtractor {
 
     fun getFeatureData(nowMs: Long): TouchFeatureData {
         synchronized(lock) {
+            clearModelAccumulatorsIfModeChanged()
             if (keyboardVisible) {
                 // 键盘期间持续让旧记忆按秒衰减
                 val ref = max(nowMs, lastEvidenceMs)
@@ -798,6 +892,7 @@ class TouchFeatureExtractor {
                 arcAcc.scale(0.97f, ref)
                 slopeAcc.scale(0.97f, ref)
                 liveXAcc.scale(0.90f, ref)
+                liveModelAcc.scale(0.90f, ref)
                 palmSideAcc.scale(0.94f, ref)
                 edgeSideAcc.scale(0.94f, ref)
                 return TouchFeatureData(
@@ -831,23 +926,61 @@ class TouchFeatureExtractor {
 
             val segM = segModelAcc.value(nowMs).toFloat()
             val segMW = segModelAcc.weight(nowMs).toFloat()
-            val dsWeight = 1.9f
-
-            // 方向合成以标定后的 X 位置与内置数据集模型判定为主；掌肉温和辅助，弧线/边缘仅弱参考，斜率不参与
+            val liveM = liveModelAcc.value(nowMs).toFloat()
+            val liveMW = liveModelAcc.weight(nowMs).toFloat()
             val xEffW = liveW * 1.50 + clickW * 1.40 + meanW * 1.20 + startW * 0.70
-            val dirNum = xBiasScore * xEffW * 1.35 +
-                segM * segMW * dsWeight +
-                palmSide * palmW * 0.60 +
-                edgeSide * edgeW * 0.22 +
-                arc * arcW * 0.05
-            val dirDen = xEffW * 1.35 + segMW * dsWeight + palmW * 0.60 + edgeW * 0.22 + arcW * 0.05
-            val rawDir = if (dirDen > 1e-5) (dirNum / dirDen).toFloat() else 0f
 
-            // 证据质量 mass → 贝叶斯收缩 + 校准置信度
-            val evidenceMass = (
-                liveW * 1.45 + clickW * 1.20 + meanW * 1.05 + startW * 0.55 +
-                    segMW * 1.35 + palmW * 0.90 + arcW * 0.15 + edgeW * 0.35
-                ).toFloat()
+            val rawDir: Float
+            val evidenceMass: Float
+            when (HandModelModeRegistry.mode) {
+                HandModelMode.LING_SEQ -> {
+                    // 灵序模式自适应权重：
+                    // - 纯点击/无位移时模型无输出，位置与点击先验保持原强度，确保点按 100ms 级响应；
+                    // - 一旦产生灵序轨迹模型分，位置先验权重平滑退居次要，由时序几何模型主导方向判定。
+                    val modelEvidence = segMW * 1.4 + liveMW * 1.6
+                    val posScale = 1.35f / (1.0f + modelEvidence * 2.0f)
+                    val xW = xEffW * posScale
+                    val segW = segMW * (2.0f + modelEvidence * 0.35f)
+                    val liveMWgt = liveMW * (1.8f + modelEvidence * 0.25f)
+                    val palmWgt = palmW * 0.50
+                    val edgeWgt = edgeW * 0.20
+                    val dirNum = xBiasScore * xW + segM * segW + liveM * liveMWgt +
+                        palmSide * palmWgt + edgeSide * edgeWgt + arc * arcW * 0.05
+                    val dirDen = xW + segW + liveMWgt + palmWgt + edgeWgt + arcW * 0.05
+                    rawDir = if (dirDen > 1e-5) (dirNum / dirDen).toFloat() else 0f
+                    evidenceMass = (
+                        liveW * (0.55f + 0.9f * (posScale / 1.35f)) +
+                            clickW * 1.15f + meanW * 0.85f + startW * 0.45f +
+                            segMW * 2.2f + liveMW * 2.0f + palmW * 0.80f + arcW * 0.12f + edgeW * 0.30f
+                        ).toFloat()
+                }
+                HandModelMode.BLEND -> {
+                    val xW = xEffW * 0.95
+                    val segW = segMW * 3.0
+                    val liveMWgt = liveMW * 1.8
+                    val dirNum = xBiasScore * xW + segM * segW + liveM * liveMWgt +
+                        palmSide * palmW * 0.50 + edgeSide * edgeW * 0.20 + arc * arcW * 0.04
+                    val dirDen = xW + segW + liveMWgt + palmW * 0.50 + edgeW * 0.20 + arcW * 0.04
+                    rawDir = if (dirDen > 1e-5) (dirNum / dirDen).toFloat() else 0f
+                    evidenceMass = (
+                        liveW * 1.10 + clickW * 0.95 + meanW * 0.85 + startW * 0.45 +
+                            segMW * 1.9 + liveMW * 1.4 + palmW * 0.80 + arcW * 0.12 + edgeW * 0.30
+                        ).toFloat()
+                }
+                else -> {
+                    // CLASSIC / 旧兼容：保持原公式不变
+                    val xW = xEffW * 1.35
+                    val segW = segMW * 1.9f
+                    val dirNum = xBiasScore * xW + segM * segW +
+                        palmSide * palmW * 0.60 + edgeSide * edgeW * 0.22 + arc * arcW * 0.05
+                    val dirDen = xW + segW + palmW * 0.60 + edgeW * 0.22 + arcW * 0.05
+                    rawDir = if (dirDen > 1e-5) (dirNum / dirDen).toFloat() else 0f
+                    evidenceMass = (
+                        liveW * 1.45 + clickW * 1.20 + meanW * 1.05 + startW * 0.55 +
+                            segMW * 1.35 + palmW * 0.90 + arcW * 0.15 + edgeW * 0.35
+                        ).toFloat()
+                }
+            }
 
             val shrink = evidenceMass / (evidenceMass + 0.35f)
             var directionScore = (rawDir * shrink).coerceIn(-1f, 1f)

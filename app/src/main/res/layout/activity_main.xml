@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_page">
+    android:background="?attr/gsBgPage">
 
     <androidx.core.widget.NestedScrollView
         android:id="@+id/scrollView"
@@ -48,7 +48,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
                         android:text="智感握姿 · 来电侧边助手"
-                        android:textColor="@color/text_secondary"
+                        android:textColor="?attr/gsTextSecondary"
                         android:textSize="13sp" />
 
                     <TextView
@@ -58,7 +58,7 @@
                         android:layout_marginTop="7dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:textColor="@color/text_secondary"
+                        android:textColor="?attr/gsTextSecondary"
                         android:textSize="11.5sp" />
                 </LinearLayout>
 
@@ -74,7 +74,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_gravity="end"
-                        android:textColor="@color/text_secondary"
+                        android:textColor="?attr/gsTextSecondary"
                         android:textSize="11.5sp" />
 
                     <com.google.android.material.button.MaterialButton
@@ -129,7 +129,7 @@
                                 android:id="@+id/tvUpdateBannerTitle"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:textColor="@color/text_primary"
+                                android:textColor="?attr/gsTextPrimary"
                                 android:textSize="14sp"
                                 android:textStyle="bold" />
 
@@ -140,7 +140,7 @@
                                 android:layout_marginTop="2dp"
                                 android:ellipsize="end"
                                 android:maxLines="2"
-                                android:textColor="@color/text_secondary"
+                                android:textColor="?attr/gsTextSecondary"
                                 android:textSize="12sp" />
                         </LinearLayout>
 
@@ -178,7 +178,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="三步开始使用"
-                            android:textColor="@color/text_primary"
+                            android:textColor="?attr/gsTextPrimary"
                             android:textSize="17sp"
                             android:textStyle="bold" />
 
@@ -188,7 +188,7 @@
                             android:layout_marginTop="8dp"
                             android:lineSpacingMultiplier="1.3"
                             android:text="1. 在「设置 → 权限与环境自检」开启悬浮窗和通知监听\n2. 用约 10 秒校准分别采集左手、右手握姿\n3. 接一次真实来电，胶囊会出现在顺手的一侧"
-                            android:textColor="@color/text_secondary"
+                            android:textColor="?attr/gsTextSecondary"
                             android:textSize="13.5sp" />
 
                         <com.google.android.material.button.MaterialButton
@@ -229,7 +229,7 @@
                             android:layout_marginTop="14dp"
                             android:layout_marginBottom="12dp"
                             android:alpha="0.55"
-                            android:background="@color/hairline" />
+                            android:background="?attr/gsHairline" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -249,7 +249,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
                                 android:lineSpacingMultiplier="1.15"
-                                android:textColor="@color/text_primary"
+                                android:textColor="?attr/gsTextPrimary"
                                 android:textSize="13.5sp" />
 
                             <com.google.android.material.button.MaterialButton
@@ -275,7 +275,7 @@
                             android:lineSpacingMultiplier="1.3"
                             android:padding="12dp"
                             android:text="STANDBY"
-                            android:textColor="@color/text_secondary"
+                            android:textColor="?attr/gsTextSecondary"
                             android:textSize="10.8sp" />
 
                         <TextView
@@ -284,7 +284,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
                             android:lineSpacingMultiplier="1.25"
-                            android:textColor="@color/text_secondary"
+                            android:textColor="?attr/gsTextSecondary"
                             android:textSize="12.5sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -316,125 +316,6 @@
                         android:text="权限自检" />
                 </LinearLayout>
 
-                <TextView
-                    style="@style/AppleGroupHeader"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="更新与公告" />
-
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/GripCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="18dp">
-
-                        <TextView
-                            android:id="@+id/tvUpdateStatus"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:lineSpacingMultiplier="1.25"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13.5sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:orientation="horizontal">
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnCheckUpdate"
-                                style="@style/GripTonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_weight="1"
-                                android:text="检查更新" />
-
-                            <Space
-                                android:layout_width="8dp"
-                                android:layout_height="1dp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnAnnouncements"
-                                style="@style/GripTonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_weight="1"
-                                android:text="查看公告" />
-                        </LinearLayout>
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="0.75dp"
-                            android:layout_marginTop="14dp"
-                            android:layout_marginBottom="10dp"
-                            android:alpha="0.55"
-                            android:background="@color/hairline" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="自动检查更新"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvAutoUpdateSummary"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="2dp"
-                                    android:text="每 30 分钟自动检查（最低 30 分钟）"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="12sp" />
-                            </LinearLayout>
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnAutoUpdateInterval"
-                                style="@style/GripTextButton"
-                                android:layout_width="wrap_content"
-                                android:layout_height="36dp"
-                                android:layout_marginEnd="6dp"
-                                android:minWidth="0dp"
-                                android:minHeight="0dp"
-                                android:paddingStart="10dp"
-                                android:paddingEnd="10dp"
-                                android:text="修改频率"
-                                android:textSize="13sp" />
-
-                            <com.google.android.material.materialswitch.MaterialSwitch
-                                android:id="@+id/switchAutoUpdate"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:lineSpacingMultiplier="1.25"
-                            android:text="更新读取 GitHub Releases 最新元数据，公告读取仓库 main 分支的 announcements.json。下载优先走 Cloudflare 加速，失败自动切回 GitHub 直连。"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11.5sp" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
             <!-- ==================== 校准 ==================== -->
@@ -467,7 +348,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:lineSpacingMultiplier="1.3"
-                            android:textColor="@color/text_secondary"
+                            android:textColor="?attr/gsTextSecondary"
                             android:textSize="13.5sp" />
 
                         <com.google.android.material.button.MaterialButton
@@ -510,7 +391,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:text="左右手一一速记"
-                            android:textColor="@color/text_primary"
+                            android:textColor="?attr/gsTextPrimary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
@@ -520,7 +401,7 @@
                             android:layout_marginTop="6dp"
                             android:lineSpacingMultiplier="1.3"
                             android:text="自然握稳手机，点一下对应按钮；1.5 秒后采集 1 秒，立刻建立或替换该手的握姿模板。双侧齐了之后，不摸屏幕也能判断左右手。"
-                            android:textColor="@color/text_secondary"
+                            android:textColor="?attr/gsTextSecondary"
                             android:textSize="12.5sp" />
 
                         <LinearLayout
@@ -550,7 +431,7 @@
                                 android:layout_weight="1"
                                 android:text="右手握稳点我"
                                 android:textSize="13.5sp"
-                                app:backgroundTint="@color/apple_green" />
+                                app:backgroundTint="?attr/gsGreen" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -572,7 +453,7 @@
                         android:lineSpacingMultiplier="1.3"
                         android:padding="18dp"
                         android:text="校准确定左右手握姿锚点与弹出高度热区；模型选择决定触控证据的算法，两者互不冲突。校准数据只保存在本机。"
-                        android:textColor="@color/text_secondary"
+                        android:textColor="?attr/gsTextSecondary"
                         android:textSize="13sp" />
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
@@ -584,921 +465,1859 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
-
-                <TextView
-                    style="@style/AppleGroupHeader"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="外观与胶囊" />
-
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/GripCard"
+                <!-- 设置首页：分组入口（对齐原型「设置」页） -->
+                <LinearLayout
+                    android:id="@+id/settingsHomeContainer"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/AppleGroupHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="胶囊与识别" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        style="@style/GripCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <LinearLayout
+                            android:id="@+id/settingsHomeCapsuleList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingTop="4dp"
+                            android:paddingBottom="4dp" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <TextView
+                        style="@style/AppleGroupHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="权限与系统" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        style="@style/GripCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <LinearLayout
+                            android:id="@+id/settingsHomeSystemList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingTop="4dp"
+                            android:paddingBottom="4dp" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <TextView
+                        style="@style/AppleGroupHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="更新与数据" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        style="@style/GripCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <LinearLayout
+                            android:id="@+id/settingsHomeDataList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingTop="4dp"
+                            android:paddingBottom="4dp" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <TextView
+                        style="@style/AppleGroupHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="界面" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        style="@style/GripCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <LinearLayout
+                            android:id="@+id/settingsHomeUiList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingTop="4dp"
+                            android:paddingBottom="4dp" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <TextView
+                        style="@style/AppleGroupHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="关于" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        style="@style/GripCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <LinearLayout
+                            android:id="@+id/settingsHomeAboutList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingTop="4dp"
+                            android:paddingBottom="4dp" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingMultiplier="1.25"
+                        android:text="应用跟随系统的浅色 / 深色外观，不提供单独的深色开关；「界面风格」只决定用新风格还是原风格排版。"
+                        android:textColor="?attr/gsTextSecondary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <!-- 设置子页容器：与设置首页互斥显示，同一时间只显示一个子页 -->
+                <LinearLayout
+                    android:id="@+id/settingsSubContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
 
                     <LinearLayout
+                        android:id="@+id/settingsSubHeader"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingTop="2dp"
+                        android:paddingBottom="2dp">
+
+                        <TextView
+                            android:id="@+id/btnSettingsBack"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:paddingStart="2dp"
+                            android:paddingEnd="10dp"
+                            android:text="‹ 设置"
+                            android:textColor="?attr/gsAccent"
+                            android:textSize="16sp" />
+
+                        <TextView
+                            android:id="@+id/tvSettingsSubTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:gravity="end"
+                            android:textColor="?attr/gsTextSecondary"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsCapsule"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <LinearLayout
-                            android:id="@+id/materialSegmentBar"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:background="@drawable/bg_segment_track"
-                            android:orientation="horizontal"
-                            android:padding="2dp">
-
-                            <TextView
-                                android:id="@+id/segMatSystem"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="原生毛玻璃"
-                                android:textSize="12.5sp" />
-
-                            <TextView
-                                android:id="@+id/segMatFrosted"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="经典磨砂"
-                                android:textSize="12.5sp" />
-
-                            <TextView
-                                android:id="@+id/segMatLiquid"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="液态玻璃"
-                                android:textSize="12.5sp" />
-                        </LinearLayout>
-
+                        android:visibility="gone">
                         <TextView
-                            android:id="@+id/tvMaterialDesc"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:lineSpacingMultiplier="1.25"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="0.6dp"
-                            android:layout_marginTop="14dp"
-                            android:layout_marginBottom="14dp"
-                            android:alpha="0.55"
-                            android:background="@color/hairline" />
-
-                        <TextView
+                            style="@style/AppleGroupHeader"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginBottom="8dp"
-                            android:text="主题皮肤"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13.5sp"
-                            android:textStyle="bold" />
-
-                        <HorizontalScrollView
+                            android:text="外观与胶囊" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
                             android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:overScrollMode="never"
-                            android:scrollbars="none">
-
-                            <LinearLayout
-                                android:id="@+id/skinChipContainer"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal"
-                                android:paddingTop="2dp"
-                                android:paddingBottom="2dp" />
-                        </HorizontalScrollView>
-
-                        <LinearLayout
-                            android:id="@+id/customColorRow"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:orientation="vertical">
+                            android:layout_height="wrap_content">
 
                             <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:text="自定义颜色"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="13sp" />
-
-                                <com.google.android.material.button.MaterialButton
-                                    android:id="@+id/btnCustomHexColor"
-                                    style="@style/GripTextButton"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="34dp"
-                                    android:minWidth="0dp"
-                                    android:minHeight="0dp"
-                                    android:paddingStart="10dp"
-                                    android:paddingEnd="6dp"
-                                    android:text="输入 HEX ›"
-                                    android:textSize="12.5sp" />
-                            </LinearLayout>
-
-                            <HorizontalScrollView
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="6dp"
-                                android:overScrollMode="never"
-                                android:scrollbars="none">
+                                android:orientation="vertical"
+                                android:padding="16dp">
 
                                 <LinearLayout
-                                    android:id="@+id/customColorSwatchContainer"
+                                    android:id="@+id/materialSegmentBar"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segMatSystem"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="原生毛玻璃"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segMatFrosted"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="经典磨砂"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segMatLiquid"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="液态玻璃"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segMatSolid"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="纯色"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:id="@+id/tvMaterialDesc"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:lineSpacingMultiplier="1.25"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12.5sp" />
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.6dp"
+                                    android:layout_marginTop="14dp"
+                                    android:layout_marginBottom="14dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:gravity="center_vertical"
-                                    android:orientation="horizontal"
-                                    android:paddingTop="2dp"
-                                    android:paddingBottom="2dp" />
-                            </HorizontalScrollView>
-                        </LinearLayout>
+                                    android:layout_marginBottom="8dp"
+                                    android:text="主题皮肤"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold" />
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="0.6dp"
-                            android:layout_marginTop="14dp"
-                            android:layout_marginBottom="12dp"
-                            android:alpha="0.55"
-                            android:background="@color/hairline" />
+                                <HorizontalScrollView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:overScrollMode="never"
+                                    android:scrollbars="none">
 
-                        <TextView
-                            android:id="@+id/tvCapsuleOpacityLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="胶囊透明度：85%"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13.5sp" />
+                                    <LinearLayout
+                                        android:id="@+id/skinChipContainer"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:paddingTop="2dp"
+                                        android:paddingBottom="2dp" />
+                                </HorizontalScrollView>
 
-                        <com.google.android.material.slider.Slider
-                            android:id="@+id/seekCapsuleOpacity"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:stepSize="1.0"
-                            android:value="85.0"
-                            android:valueFrom="30.0"
-                            android:valueTo="100.0" />
+                                <LinearLayout
+                                    android:id="@+id/customColorRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:orientation="vertical">
 
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="0.6dp"
-                            android:layout_marginTop="6dp"
-                            android:layout_marginBottom="14dp"
-                            android:alpha="0.55"
-                            android:background="@color/hairline" />
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal">
 
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="8dp"
-                            android:text="胶囊形态"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13.5sp"
-                            android:textStyle="bold" />
+                                        <TextView
+                                            android:layout_width="0dp"
+                                            android:layout_height="wrap_content"
+                                            android:layout_weight="1"
+                                            android:text="自定义颜色"
+                                            android:textColor="?attr/gsTextPrimary"
+                                            android:textSize="13sp" />
 
-                        <LinearLayout
-                            android:id="@+id/capsuleFormRow1"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:background="@drawable/bg_segment_track"
-                            android:orientation="horizontal"
-                            android:padding="2dp">
+                                        <com.google.android.material.button.MaterialButton
+                                            android:id="@+id/btnCustomHexColor"
+                                            style="@style/GripTextButton"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="34dp"
+                                            android:minWidth="0dp"
+                                            android:minHeight="0dp"
+                                            android:paddingStart="10dp"
+                                            android:paddingEnd="6dp"
+                                            android:text="输入 HEX ›"
+                                            android:textSize="12.5sp" />
+                                    </LinearLayout>
 
-                            <TextView
-                                android:id="@+id/segFormClassic"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="经典双键"
-                                android:textSize="12.5sp" />
+                                    <HorizontalScrollView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="6dp"
+                                        android:overScrollMode="never"
+                                        android:scrollbars="none">
 
-                            <TextView
-                                android:id="@+id/segFormSwipe"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="上下滑动"
-                                android:textSize="12.5sp" />
+                                        <LinearLayout
+                                            android:id="@+id/customColorSwatchContainer"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:gravity="center_vertical"
+                                            android:orientation="horizontal"
+                                            android:paddingTop="2dp"
+                                            android:paddingBottom="2dp" />
+                                    </HorizontalScrollView>
+                                </LinearLayout>
 
-                            <TextView
-                                android:id="@+id/segFormBubble"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="极窄气泡"
-                                android:textSize="12.5sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:id="@+id/capsuleFormRow2"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:background="@drawable/bg_segment_track"
-                            android:orientation="horizontal"
-                            android:padding="2dp">
-
-                            <TextView
-                                android:id="@+id/segFormHorizontal"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="横向药丸"
-                                android:textSize="12.5sp" />
-
-                            <TextView
-                                android:id="@+id/segFormMini"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:gravity="center"
-                                android:text="极简微丸"
-                                android:textSize="12.5sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvCapsuleFormDesc"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:lineSpacingMultiplier="1.25"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnPreviewCapsuleForm"
-                            style="@style/GripTonalButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:minHeight="44dp"
-                            android:text="立即预览当前胶囊" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <TextView
-                    style="@style/AppleGroupHeader"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="识别模型与传感" />
-
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/GripCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:paddingStart="16dp"
-                            android:paddingTop="16dp"
-                            android:paddingEnd="16dp"
-                            android:paddingBottom="10dp">
-
-                            <LinearLayout
-                                android:id="@+id/modelSegmentBar"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:background="@drawable/bg_segment_track"
-                                android:orientation="horizontal"
-                                android:padding="2dp">
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.6dp"
+                                    android:layout_marginTop="14dp"
+                                    android:layout_marginBottom="12dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
 
                                 <TextView
-                                    android:id="@+id/segModelBlend"
-                                    android:layout_width="0dp"
-                                    android:layout_height="34dp"
-                                    android:layout_weight="1"
-                                    android:gravity="center"
-                                    android:text="混合（推荐）"
-                                    android:textSize="12.5sp" />
-
-                                <TextView
-                                    android:id="@+id/segModelNew"
-                                    android:layout_width="0dp"
-                                    android:layout_height="34dp"
-                                    android:layout_weight="1"
-                                    android:gravity="center"
-                                    android:text="新训练模型"
-                                    android:textSize="12.5sp" />
-
-                                <TextView
-                                    android:id="@+id/segModelClassic"
-                                    android:layout_width="0dp"
-                                    android:layout_height="34dp"
-                                    android:layout_weight="1"
-                                    android:gravity="center"
-                                    android:text="经典模型"
-                                    android:textSize="12.5sp" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvModelDesc"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="10dp"
-                                android:lineSpacingMultiplier="1.25"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12.5sp" />
-
-                            <View
-                                android:layout_width="match_parent"
-                                android:layout_height="0.6dp"
-                                android:layout_marginTop="14dp"
-                                android:layout_marginBottom="12dp"
-                                android:alpha="0.55"
-                                android:background="@color/hairline" />
-
-                            <TextView
-                                android:id="@+id/tvSensitivityLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="响应灵敏度：50 · 标准均衡"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13.5sp" />
-
-                            <com.google.android.material.slider.Slider
-                                android:id="@+id/seekSensitivity"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:stepSize="1.0"
-                                android:value="50.0"
-                                android:valueFrom="0.0"
-                                android:valueTo="100.0" />
-                        </LinearLayout>
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="0.6dp"
-                            android:layout_marginStart="16dp"
-                            android:layout_marginEnd="16dp"
-                            android:alpha="0.55"
-                            android:background="@color/hairline" />
-
-                        <LinearLayout
-                            android:id="@+id/alwaysOnSensorContainer"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:paddingTop="4dp"
-                            android:paddingBottom="4dp" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <TextView
-                    style="@style/AppleGroupHeader"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="交互、隐私与避让" />
-
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/GripCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical">
-
-                        <LinearLayout
-                            android:id="@+id/settingsSwitchContainer"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:paddingTop="4dp"
-                            android:paddingBottom="4dp" />
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="0.6dp"
-                            android:layout_marginStart="16dp"
-                            android:layout_marginEnd="16dp"
-                            android:alpha="0.55"
-                            android:background="@color/hairline" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:paddingStart="18dp"
-                            android:paddingTop="14dp"
-                            android:paddingEnd="18dp"
-                            android:paddingBottom="18dp">
-
-                            <TextView
-                                android:id="@+id/tvPalmOffsetLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13.5sp" />
-
-                            <com.google.android.material.slider.Slider
-                                android:id="@+id/seekPalmOffset"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:stepSize="1.0"
-                                android:value="48.0"
-                                android:valueFrom="40.0"
-                                android:valueTo="60.0" />
-
-                            <TextView
-                                android:id="@+id/tvEdgeInsetLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="4dp"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13.5sp" />
-
-                            <com.google.android.material.slider.Slider
-                                android:id="@+id/seekEdgeInset"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:stepSize="1.0"
-                                android:value="0.0"
-                                android:valueFrom="0.0"
-                                android:valueTo="6.0" />
-
-                            <TextView
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="12dp"
-                                android:text="不再弹出智感胶囊的应用名单"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="3dp"
-                                android:lineSpacingMultiplier="1.25"
-                                android:text="从手机已安装应用中自由勾选；打开名单内应用或收到其通知时，不再弹出侧边胶囊（前台识别需已连接 Shizuku，应用列表仅本机读取绝不上传）"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12sp" />
-
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="10dp"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal">
-
-                                <com.google.android.material.button.MaterialButton
-                                    android:id="@+id/btnPickBlacklistApps"
-                                    style="@style/GripPrimaryButton"
-                                    android:layout_width="0dp"
-                                    android:layout_height="42dp"
-                                    android:layout_weight="1"
-                                    android:text="选择手机应用添加"
+                                    android:id="@+id/tvCapsuleOpacityLabel"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="胶囊透明度：85%"
+                                    android:textColor="?attr/gsTextPrimary"
                                     android:textSize="13.5sp" />
 
-                                <com.google.android.material.button.MaterialButton
-                                    android:id="@+id/btnClearBlacklist"
-                                    style="@style/GripTonalButton"
+                                <com.google.android.material.slider.Slider
+                                    android:id="@+id/seekCapsuleOpacity"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:stepSize="1.0"
+                                    android:value="85.0"
+                                    android:valueFrom="30.0"
+                                    android:valueTo="100.0" />
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.6dp"
+                                    android:layout_marginTop="6dp"
+                                    android:layout_marginBottom="14dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <TextView
                                     android:layout_width="wrap_content"
-                                    android:layout_height="42dp"
-                                    android:layout_marginStart="8dp"
-                                    android:minWidth="0dp"
-                                    android:minHeight="0dp"
-                                    android:paddingStart="14dp"
-                                    android:paddingEnd="14dp"
-                                    android:text="清空"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginBottom="8dp"
+                                    android:text="胶囊形态"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold" />
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleFormRow1"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segFormClassic"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="经典双键"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segFormSwipe"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="上下滑动"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segFormBubble"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="极窄气泡"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleFormRow2"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segFormHorizontal"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="横向药丸"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segFormMini"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="极简微丸"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segFormTrio"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="三键纵排"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleFormRow3"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segFormPuck"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="贴边圆盘"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segFormRibbon"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="双段侧条"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segFormCard"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="来电名片"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segFormWave"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="声波律动"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:id="@+id/tvCapsuleFormDesc"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:lineSpacingMultiplier="1.25"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12.5sp" />
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.6dp"
+                                    android:layout_marginTop="14dp"
+                                    android:layout_marginBottom="14dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginBottom="8dp"
+                                    android:text="按键样式"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold" />
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleButtonStyleRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segBtnFill"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="实心"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segBtnOutline"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="描边"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segBtnSoft"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="柔和"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/rowShowHead"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:paddingTop="6dp"
+                                    android:paddingBottom="6dp">
+
+                                    <LinearLayout
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:orientation="vertical">
+
+                                        <TextView
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="显示来电信息"
+                                            android:textColor="?attr/gsTextPrimary"
+                                            android:textSize="14sp" />
+
+                                        <TextView
+                                            android:id="@+id/tvShowHeadSubtitle"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginTop="2dp"
+                                            android:text="姓名、号码与副标题；关闭后只保留头像与按键"
+                                            android:textColor="?attr/gsTextSecondary"
+                                            android:textSize="12sp" />
+                                    </LinearLayout>
+
+                                    <com.google.android.material.materialswitch.MaterialSwitch
+                                        android:id="@+id/switchShowHead"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content" />
+                                </LinearLayout>
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.6dp"
+                                    android:layout_marginTop="14dp"
+                                    android:layout_marginBottom="14dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginBottom="8dp"
+                                    android:text="外观微调"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="4dp"
+                                    android:layout_marginBottom="6dp"
+                                    android:text="尺寸"
+                                    android:textColor="?attr/gsTextPrimary"
                                     android:textSize="13sp" />
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleSizeRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segSizeXS"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="特小"
+                                        android:textSize="12sp" />
+
+                                    <TextView
+                                        android:id="@+id/segSizeS"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="紧凑"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segSizeM"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="标准"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segSizeL"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="大"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segSizeXL"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="特大"
+                                        android:textSize="12sp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:layout_marginBottom="6dp"
+                                    android:text="圆角"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13sp" />
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleCornerRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segCornerEdge"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="贴边"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segCornerSquare"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="微圆"
+                                        android:textSize="12sp" />
+
+                                    <TextView
+                                        android:id="@+id/segCornerRound"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="圆润"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segCornerSoft"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="柔和"
+                                        android:textSize="12sp" />
+
+                                    <TextView
+                                        android:id="@+id/segCornerPill"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="全圆"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:layout_marginBottom="6dp"
+                                    android:text="高光边框"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13sp" />
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleEdgeRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segEdgeOff"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="关闭"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segEdgeStd"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="标准"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segEdgeStrong"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="强"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:layout_marginBottom="6dp"
+                                    android:text="投影"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13sp" />
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleShadowRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segShadowOff"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="关闭"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segShadowStd"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="标准"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segShadowStrong"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="强"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:layout_marginBottom="6dp"
+                                    android:text="滑入动效"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13sp" />
+
+                                <LinearLayout
+                                    android:id="@+id/capsuleAnimRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segAnimSlide"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="侧滑"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segAnimFade"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="淡入"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segAnimZoom"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="缩放"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segAnimNone"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="无"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:layout_marginBottom="6dp"
+                                    android:text="纵向位置"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13sp" />
+
+                                <LinearLayout
+                                    android:id="@+id/capsulePositionRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_segment_track"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segPosMid"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="居中"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segPosHigh"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="偏高"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segPosLow"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="偏低"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:id="@+id/tvCapsuleBlurLabel"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:text="毛玻璃模糊：24dp"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13sp" />
+
+                                <com.google.android.material.slider.Slider
+                                    android:id="@+id/seekBlurRadius"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:stepSize="1.0"
+                                    android:value="24.0"
+                                    android:valueFrom="0.0"
+                                    android:valueTo="30.0" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <TextView
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:text="自定义三色"
+                                        android:textColor="?attr/gsTextPrimary"
+                                        android:textSize="13sp" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnCustomColorA"
+                                        style="@style/GripTextButton"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="34dp"
+                                        android:minWidth="0dp"
+                                        android:minHeight="0dp"
+                                        android:paddingStart="8dp"
+                                        android:paddingEnd="4dp"
+                                        android:text="主色 A ›"
+                                        android:textSize="12.5sp" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnCustomColorB"
+                                        style="@style/GripTextButton"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="34dp"
+                                        android:minWidth="0dp"
+                                        android:minHeight="0dp"
+                                        android:paddingStart="8dp"
+                                        android:paddingEnd="4dp"
+                                        android:text="辅色 B ›"
+                                        android:textSize="12.5sp" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnCustomColorGlow"
+                                        style="@style/GripTextButton"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="34dp"
+                                        android:minWidth="0dp"
+                                        android:minHeight="0dp"
+                                        android:paddingStart="8dp"
+                                        android:paddingEnd="4dp"
+                                        android:text="发光色 ›"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnPreviewCapsuleForm"
+                                    style="@style/GripTonalButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:minHeight="44dp"
+                                    android:text="立即预览当前胶囊" />
                             </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsSensor"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView
+                            style="@style/AppleGroupHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="识别模型与传感" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
 
                             <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="8dp"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal">
+                                android:orientation="vertical">
 
-                                <EditText
-                                    android:id="@+id/etBlacklistInput"
-                                    android:layout_width="0dp"
-                                    android:layout_height="40dp"
-                                    android:layout_weight="1"
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="vertical"
+                                    android:paddingStart="16dp"
+                                    android:paddingTop="16dp"
+                                    android:paddingEnd="16dp"
+                                    android:paddingBottom="10dp">
+
+                                    <LinearLayout
+                                        android:id="@+id/modelSegmentBar"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:background="@drawable/bg_segment_track"
+                                        android:orientation="horizontal"
+                                        android:padding="2dp">
+
+                                        <TextView
+                                            android:id="@+id/segModelNew"
+                                            android:layout_width="0dp"
+                                            android:layout_height="34dp"
+                                            android:layout_weight="1"
+                                            android:gravity="center"
+                                            android:text="灵序模型"
+                                            android:textSize="12.5sp" />
+
+                                        <TextView
+                                            android:id="@+id/segModelBlend"
+                                            android:layout_width="0dp"
+                                            android:layout_height="34dp"
+                                            android:layout_weight="1"
+                                            android:gravity="center"
+                                            android:text="混合模式"
+                                            android:textSize="12.5sp" />
+
+                                        <TextView
+                                            android:id="@+id/segModelClassic"
+                                            android:layout_width="0dp"
+                                            android:layout_height="34dp"
+                                            android:layout_weight="1"
+                                            android:gravity="center"
+                                            android:text="经典模型"
+                                            android:textSize="12.5sp" />
+                                    </LinearLayout>
+
+                                    <TextView
+                                        android:id="@+id/tvModelDesc"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="10dp"
+                                        android:lineSpacingMultiplier="1.25"
+                                        android:textColor="?attr/gsTextSecondary"
+                                        android:textSize="12.5sp" />
+
+                                    <View
+                                        android:layout_width="match_parent"
+                                        android:layout_height="0.6dp"
+                                        android:layout_marginTop="14dp"
+                                        android:layout_marginBottom="12dp"
+                                        android:alpha="0.55"
+                                        android:background="?attr/gsHairline" />
+
+                                    <TextView
+                                        android:id="@+id/tvSensitivityLabel"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="响应灵敏度：50 · 标准均衡"
+                                        android:textColor="?attr/gsTextPrimary"
+                                        android:textSize="13.5sp" />
+
+                                    <com.google.android.material.slider.Slider
+                                        android:id="@+id/seekSensitivity"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:stepSize="1.0"
+                                        android:value="50.0"
+                                        android:valueFrom="0.0"
+                                        android:valueTo="100.0" />
+                                </LinearLayout>
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.6dp"
+                                    android:layout_marginStart="16dp"
+                                    android:layout_marginEnd="16dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <LinearLayout
+                                    android:id="@+id/alwaysOnSensorContainer"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="vertical"
+                                    android:paddingTop="4dp"
+                                    android:paddingBottom="4dp" />
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsInteraction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView
+                            style="@style/AppleGroupHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="交互、隐私与避让" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical">
+
+                                <LinearLayout
+                                    android:id="@+id/settingsSwitchContainer"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="vertical"
+                                    android:paddingTop="4dp"
+                                    android:paddingBottom="4dp" />
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.6dp"
+                                    android:layout_marginStart="16dp"
+                                    android:layout_marginEnd="16dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="vertical"
+                                    android:paddingStart="18dp"
+                                    android:paddingTop="14dp"
+                                    android:paddingEnd="18dp"
+                                    android:paddingBottom="18dp">
+
+                                    <TextView
+                                        android:id="@+id/tvPalmOffsetLabel"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:textColor="?attr/gsTextPrimary"
+                                        android:textSize="13.5sp" />
+
+                                    <com.google.android.material.slider.Slider
+                                        android:id="@+id/seekPalmOffset"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:stepSize="1.0"
+                                        android:value="48.0"
+                                        android:valueFrom="40.0"
+                                        android:valueTo="60.0" />
+
+                                    <TextView
+                                        android:id="@+id/tvEdgeInsetLabel"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="4dp"
+                                        android:textColor="?attr/gsTextPrimary"
+                                        android:textSize="13.5sp" />
+
+                                    <com.google.android.material.slider.Slider
+                                        android:id="@+id/seekEdgeInset"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:stepSize="1.0"
+                                        android:value="0.0"
+                                        android:valueFrom="0.0"
+                                        android:valueTo="6.0" />
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="12dp"
+                                        android:text="不再弹出智感胶囊的应用名单"
+                                        android:textColor="?attr/gsTextPrimary"
+                                        android:textSize="14sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="3dp"
+                                        android:lineSpacingMultiplier="1.25"
+                                        android:text="从手机已安装应用中自由勾选；打开名单内应用或收到其通知时，不再弹出侧边胶囊（前台识别需已连接 Shizuku，应用列表仅本机读取绝不上传）"
+                                        android:textColor="?attr/gsTextSecondary"
+                                        android:textSize="12sp" />
+
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="10dp"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal">
+
+                                        <com.google.android.material.button.MaterialButton
+                                            android:id="@+id/btnPickBlacklistApps"
+                                            style="@style/GripPrimaryButton"
+                                            android:layout_width="0dp"
+                                            android:layout_height="42dp"
+                                            android:layout_weight="1"
+                                            android:text="选择手机应用添加"
+                                            android:textSize="13.5sp" />
+
+                                        <com.google.android.material.button.MaterialButton
+                                            android:id="@+id/btnClearBlacklist"
+                                            style="@style/GripTonalButton"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="42dp"
+                                            android:layout_marginStart="8dp"
+                                            android:minWidth="0dp"
+                                            android:minHeight="0dp"
+                                            android:paddingStart="14dp"
+                                            android:paddingEnd="14dp"
+                                            android:text="清空"
+                                            android:textSize="13sp" />
+                                    </LinearLayout>
+
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="8dp"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal">
+
+                                        <EditText
+                                            android:id="@+id/etBlacklistInput"
+                                            android:layout_width="0dp"
+                                            android:layout_height="40dp"
+                                            android:layout_weight="1"
+                                            android:background="@drawable/bg_segment_track"
+                                            android:hint="也可手动输入包名，如 com.tencent.tmgp.sgame"
+                                            android:paddingStart="12dp"
+                                            android:paddingEnd="12dp"
+                                            android:singleLine="true"
+                                            android:textColor="?attr/gsTextPrimary"
+                                            android:textColorHint="?attr/gsTextSecondary"
+                                            android:textSize="12.5sp" />
+
+                                        <com.google.android.material.button.MaterialButton
+                                            android:id="@+id/btnAddBlacklist"
+                                            style="@style/GripTonalButton"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="40dp"
+                                            android:layout_marginStart="8dp"
+                                            android:minWidth="0dp"
+                                            android:minHeight="0dp"
+                                            android:paddingStart="14dp"
+                                            android:paddingEnd="14dp"
+                                            android:text="添加"
+                                            android:textSize="13sp" />
+                                    </LinearLayout>
+
+                                    <TextView
+                                        android:id="@+id/tvBlacklistList"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="8dp"
+                                        android:lineSpacingMultiplier="1.2"
+                                        android:textColor="?attr/gsTextSecondary"
+                                        android:textSize="12sp" />
+
+                                    <LinearLayout
+                                        android:id="@+id/blacklistAppsContainer"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="6dp"
+                                        android:orientation="vertical" />
+                                </LinearLayout>
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsPermissions"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView
+                            style="@style/AppleGroupHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="权限与环境自检" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical">
+
+                                <LinearLayout
+                                    android:id="@+id/permissionContainer"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="vertical" />
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.5dp"
+                                    android:layout_marginStart="18dp"
+                                    android:layout_marginEnd="18dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:lineSpacingMultiplier="1.2"
+                                    android:paddingStart="18dp"
+                                    android:paddingTop="10dp"
+                                    android:paddingEnd="18dp"
+                                    android:paddingBottom="2dp"
+                                    android:text="点击权限行直达系统设置；长按可查看路径、弹系统授权框或 Shizuku 静默补齐。"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12sp" />
+
+                                <TextView
+                                    android:id="@+id/btnRefreshPerms"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="?attr/selectableItemBackground"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:paddingTop="14dp"
+                                    android:paddingBottom="14dp"
+                                    android:text="重新检测权限状态"
+                                    android:textColor="?attr/gsAccent"
+                                    android:textSize="14.5sp"
+                                    android:textStyle="bold" />
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.5dp"
+                                    android:layout_marginStart="18dp"
+                                    android:layout_marginEnd="18dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <TextView
+                                    android:id="@+id/btnRomKeepAlive"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:background="?attr/selectableItemBackground"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:paddingTop="14dp"
+                                    android:paddingBottom="14dp"
+                                    android:text="后台保活设置（自启动/电池/后台弹出）"
+                                    android:textColor="?attr/gsAccent"
+                                    android:textSize="14.5sp"
+                                    android:textStyle="bold" />
+
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsShizuku"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView
+                            style="@style/AppleGroupHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Shizuku 特权增强" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="18dp">
+
+                                <TextView
+                                    android:id="@+id/tvShizukuDetail"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:lineSpacingMultiplier="1.3"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="13sp" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnShizukuConnect"
+                                    style="@style/GripPrimaryButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:layout_marginTop="14dp"
+                                    android:text="连接 / 申请 Shizuku 权限" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnShizukuSilentGrant"
+                                    style="@style/GripTonalButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="44dp"
+                                    android:layout_marginTop="8dp"
+                                    android:text="Shizuku 一键静默授予全部权限" />
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsUpdates"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView
+                            style="@style/AppleGroupHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="更新与公告" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="18dp">
+
+                                <TextView
+                                    android:id="@+id/tvUpdateStatus"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:lineSpacingMultiplier="1.25"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="13.5sp" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:orientation="horizontal">
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnCheckUpdate"
+                                        style="@style/GripTonalButton"
+                                        android:layout_width="0dp"
+                                        android:layout_height="44dp"
+                                        android:layout_weight="1"
+                                        android:text="检查更新" />
+
+                                    <Space
+                                        android:layout_width="8dp"
+                                        android:layout_height="1dp" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnAnnouncements"
+                                        style="@style/GripTonalButton"
+                                        android:layout_width="0dp"
+                                        android:layout_height="44dp"
+                                        android:layout_weight="1"
+                                        android:text="查看公告" />
+                                </LinearLayout>
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="0.75dp"
+                                    android:layout_marginTop="14dp"
+                                    android:layout_marginBottom="10dp"
+                                    android:alpha="0.55"
+                                    android:background="?attr/gsHairline" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <LinearLayout
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:orientation="vertical">
+
+                                        <TextView
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="自动检查更新"
+                                            android:textColor="?attr/gsTextPrimary"
+                                            android:textSize="14sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/tvAutoUpdateSummary"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginTop="2dp"
+                                            android:text="每 30 分钟自动检查（最低 30 分钟）"
+                                            android:textColor="?attr/gsTextSecondary"
+                                            android:textSize="12sp" />
+                                    </LinearLayout>
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnAutoUpdateInterval"
+                                        style="@style/GripTextButton"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="36dp"
+                                        android:layout_marginEnd="6dp"
+                                        android:minWidth="0dp"
+                                        android:minHeight="0dp"
+                                        android:paddingStart="10dp"
+                                        android:paddingEnd="10dp"
+                                        android:text="修改频率"
+                                        android:textSize="13sp" />
+
+                                    <com.google.android.material.materialswitch.MaterialSwitch
+                                        android:id="@+id/switchAutoUpdate"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:lineSpacingMultiplier="1.25"
+                                    android:text="更新读取 GitHub Releases 最新元数据，公告读取仓库 main 分支的 announcements.json。下载优先走 Cloudflare 加速，失败自动切回 GitHub 直连。"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="11.5sp" />
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsBackup"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView
+                            style="@style/AppleGroupHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="配置存档与恢复" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="18dp">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:lineSpacingMultiplier="1.25"
+                                    android:text="将全部参数设置（胶囊形态、皮肤、颜色、透明度、灵敏度、实验开关等）以及个人握姿校准模板完整打包为 JSON 存档，支持保存到指定目录、一键分享或随时恢复。"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12.5sp" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:orientation="horizontal">
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnExportConfig"
+                                        style="@style/GripTonalButton"
+                                        android:layout_width="0dp"
+                                        android:layout_height="44dp"
+                                        android:layout_weight="1"
+                                        android:text="保存到路径" />
+
+                                    <Space
+                                        android:layout_width="8dp"
+                                        android:layout_height="1dp" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnShareConfig"
+                                        style="@style/GripTonalButton"
+                                        android:layout_width="0dp"
+                                        android:layout_height="44dp"
+                                        android:layout_weight="1"
+                                        android:text="分享配置" />
+                                </LinearLayout>
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnImportConfig"
+                                    style="@style/GripPrimaryButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:layout_marginTop="8dp"
+                                    android:text="从文件恢复参数与校准存档" />
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView
+                            style="@style/AppleGroupHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="界面风格" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:paddingStart="16dp"
+                                android:paddingTop="16dp"
+                                android:paddingEnd="16dp"
+                                android:paddingBottom="14dp">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:lineSpacingMultiplier="1.25"
+                                    android:text="默认使用新风格外观；可随时一键切回原风格。"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12.5sp" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
                                     android:background="@drawable/bg_segment_track"
-                                    android:hint="也可手动输入包名，如 com.tencent.tmgp.sgame"
-                                    android:paddingStart="12dp"
-                                    android:paddingEnd="12dp"
-                                    android:singleLine="true"
-                                    android:textColor="@color/text_primary"
-                                    android:textColorHint="@color/text_secondary"
+                                    android:orientation="horizontal"
+                                    android:padding="2dp">
+
+                                    <TextView
+                                        android:id="@+id/segStyle1"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="原风格"
+                                        android:textSize="12.5sp" />
+
+                                    <TextView
+                                        android:id="@+id/segStyle2"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="新风格（默认）"
+                                        android:textSize="12.5sp" />
+                                </LinearLayout>
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/subSettingsAbout"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <TextView
+                            style="@style/AppleGroupHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="关于" />
+                        <com.google.android.material.card.MaterialCardView
+                            style="@style/GripCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="18dp">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:lineSpacingMultiplier="1.35"
+                                    android:text="智感握姿根据你握手机的姿势，把来电胶囊放到顺手的一侧，换手时跟着移动。"
+                                    android:textColor="?attr/gsTextPrimary"
+                                    android:textSize="14.5sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="14dp"
+                                    android:text="作者"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12.5sp" />
+
+                                <TextView
+                                    android:id="@+id/tvAboutAuthor"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="4dp"
+                                    android:background="?attr/selectableItemBackground"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:lineSpacingMultiplier="1.35"
+                                    android:paddingTop="3dp"
+                                    android:paddingBottom="3dp"
+                                    android:text="Nekomi · github.com/nekomi66（点按打开主页）"
+                                    android:textColor="?attr/gsAccent"
+                                    android:textSize="14.5sp" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnOpenRepo"
+                                    style="@style/GripTextButton"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="36dp"
+                                    android:minWidth="0dp"
+                                    android:minHeight="0dp"
+                                    android:paddingStart="0dp"
+                                    android:paddingEnd="8dp"
+                                    android:text="github.com/nekomi66/GripSense ›"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:text="问题反馈与 Bug 提交"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12.5sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="4dp"
+                                    android:lineSpacingMultiplier="1.25"
+                                    android:text="遇到 Bug 可发送邮件至 support@7319520.xyz，请在邮件中注明出现场景、复现步骤与机型系统。"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12sp" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnFeedbackEmail"
+                                    style="@style/GripTonalButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:minHeight="42dp"
+                                    android:text="发送 Bug 反馈邮件（support@7319520.xyz）"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:text="引用资料与论文"
+                                    android:textColor="?attr/gsTextSecondary"
                                     android:textSize="12.5sp" />
 
                                 <com.google.android.material.button.MaterialButton
-                                    android:id="@+id/btnAddBlacklist"
+                                    android:id="@+id/btnLiterature"
                                     style="@style/GripTonalButton"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="40dp"
-                                    android:layout_marginStart="8dp"
-                                    android:minWidth="0dp"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="42dp"
+                                    android:layout_marginTop="8dp"
                                     android:minHeight="0dp"
-                                    android:paddingStart="14dp"
-                                    android:paddingEnd="14dp"
-                                    android:text="添加"
+                                    android:text="查看 56 篇参考资料与论文"
+                                    android:textSize="13.5sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="14dp"
+                                    android:text="隐私"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12.5sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="4dp"
+                                    android:lineSpacingMultiplier="1.35"
+                                    android:text="本地优先：校准模板、握姿记录、公告已读状态只保存在本机；通话与通知内容只在设备上处理。更新与公告只会向 GitHub 与 Cloudflare 发起只读 HTTPS 请求，不携带任何个人数据。"
+                                    android:textColor="?attr/gsTextPrimary"
                                     android:textSize="13sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:lineSpacingMultiplier="1.35"
+                                    android:text="本项目以 GNU AGPL v3.0-or-later 开源。"
+                                    android:textColor="?attr/gsTextSecondary"
+                                    android:textSize="12.5sp" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:orientation="horizontal">
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnPrivacyPolicy"
+                                        style="@style/GripPrimaryButton"
+                                        android:layout_width="0dp"
+                                        android:layout_height="42dp"
+                                        android:layout_weight="1"
+                                        android:minHeight="0dp"
+                                        android:text="隐私政策"
+                                        android:textSize="13.5sp" />
+
+                                    <Space
+                                        android:layout_width="8dp"
+                                        android:layout_height="1dp" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnLicense"
+                                        style="@style/GripTonalButton"
+                                        android:layout_width="0dp"
+                                        android:layout_height="42dp"
+                                        android:layout_weight="1"
+                                        android:minHeight="0dp"
+                                        android:text="AGPL-3.0 许可"
+                                        android:textSize="13.5sp" />
+                                </LinearLayout>
                             </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvBlacklistList"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="8dp"
-                                android:lineSpacingMultiplier="1.2"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12sp" />
-
-                            <LinearLayout
-                                android:id="@+id/blacklistAppsContainer"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="6dp"
-                                android:orientation="vertical" />
-                        </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
                     </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <TextView
-                    style="@style/AppleGroupHeader"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="权限与环境自检" />
-
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/GripCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical">
-
-                        <LinearLayout
-                            android:id="@+id/permissionContainer"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical" />
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="0.5dp"
-                            android:layout_marginStart="18dp"
-                            android:layout_marginEnd="18dp"
-                            android:alpha="0.55"
-                            android:background="@color/hairline" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:lineSpacingMultiplier="1.2"
-                            android:paddingStart="18dp"
-                            android:paddingTop="10dp"
-                            android:paddingEnd="18dp"
-                            android:paddingBottom="2dp"
-                            android:text="点击权限行直达系统设置；长按可查看路径、弹系统授权框或 Shizuku 静默补齐。"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-
-                        <TextView
-                            android:id="@+id/btnRefreshPerms"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:background="?attr/selectableItemBackground"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:paddingTop="14dp"
-                            android:paddingBottom="14dp"
-                            android:text="重新检测权限状态"
-                            android:textColor="@color/apple_blue"
-                            android:textSize="14.5sp"
-                            android:textStyle="bold" />
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="0.5dp"
-                            android:layout_marginStart="18dp"
-                            android:layout_marginEnd="18dp"
-                            android:alpha="0.55"
-                            android:background="@color/hairline" />
-
-                        <TextView
-                            android:id="@+id/btnRomKeepAlive"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:background="?attr/selectableItemBackground"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:paddingTop="14dp"
-                            android:paddingBottom="14dp"
-                            android:text="后台保活设置（自启动/电池/后台弹出）"
-                            android:textColor="@color/apple_blue"
-                            android:textSize="14.5sp"
-                            android:textStyle="bold" />
-
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <TextView
-                    style="@style/AppleGroupHeader"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Shizuku 特权增强" />
-
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/GripCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="18dp">
-
-                        <TextView
-                            android:id="@+id/tvShizukuDetail"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:lineSpacingMultiplier="1.3"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnShizukuConnect"
-                            style="@style/GripPrimaryButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="46dp"
-                            android:layout_marginTop="14dp"
-                            android:text="连接 / 申请 Shizuku 权限" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnShizukuSilentGrant"
-                            style="@style/GripTonalButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginTop="8dp"
-                            android:text="Shizuku 一键静默授予全部权限" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <TextView
-                    style="@style/AppleGroupHeader"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="配置存档与恢复" />
-
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/GripCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="18dp">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:lineSpacingMultiplier="1.25"
-                            android:text="将全部参数设置（胶囊形态、皮肤、颜色、透明度、灵敏度、实验开关等）以及个人握姿校准模板完整打包为 JSON 存档，支持保存到指定目录、一键分享或随时恢复。"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:orientation="horizontal">
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnExportConfig"
-                                style="@style/GripTonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_weight="1"
-                                android:text="保存到路径" />
-
-                            <Space
-                                android:layout_width="8dp"
-                                android:layout_height="1dp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnShareConfig"
-                                style="@style/GripTonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_weight="1"
-                                android:text="分享配置" />
-                        </LinearLayout>
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnImportConfig"
-                            style="@style/GripPrimaryButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="46dp"
-                            android:layout_marginTop="8dp"
-                            android:text="从文件恢复参数与校准存档" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <TextView
-                    style="@style/AppleGroupHeader"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="关于" />
-
-                <com.google.android.material.card.MaterialCardView
-                    style="@style/GripCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="18dp">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:lineSpacingMultiplier="1.35"
-                            android:text="智感握姿根据你握手机的姿势，把来电胶囊放到顺手的一侧，换手时跟着移动。"
-                            android:textColor="@color/text_primary"
-                            android:textSize="14.5sp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="14dp"
-                            android:text="作者"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <TextView
-                            android:id="@+id/tvAboutAuthor"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:background="?attr/selectableItemBackground"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:lineSpacingMultiplier="1.35"
-                            android:paddingTop="3dp"
-                            android:paddingBottom="3dp"
-                            android:text="Nekomi · github.com/nekomi66（点按打开主页）"
-                            android:textColor="@color/apple_blue"
-                            android:textSize="14.5sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnOpenRepo"
-                            style="@style/GripTextButton"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:minWidth="0dp"
-                            android:minHeight="0dp"
-                            android:paddingStart="0dp"
-                            android:paddingEnd="8dp"
-                            android:text="github.com/nekomi66/GripSense ›"
-                            android:textSize="13sp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:text="问题反馈与 Bug 提交"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:lineSpacingMultiplier="1.25"
-                            android:text="遇到 Bug 可发送邮件至 support@7319520.xyz，请在邮件中注明出现场景、复现步骤与机型系统。"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnFeedbackEmail"
-                            style="@style/GripTonalButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:minHeight="42dp"
-                            android:text="发送 Bug 反馈邮件（support@7319520.xyz）"
-                            android:textSize="13sp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:text="引用资料与论文"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnLiterature"
-                            style="@style/GripTonalButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:layout_marginTop="8dp"
-                            android:minHeight="0dp"
-                            android:text="查看 56 篇参考资料与论文"
-                            android:textSize="13.5sp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="14dp"
-                            android:text="隐私"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:lineSpacingMultiplier="1.35"
-                            android:text="本地优先：校准模板、握姿记录、公告已读状态只保存在本机；通话与通知内容只在设备上处理。更新与公告只会向 GitHub 与 Cloudflare 发起只读 HTTPS 请求，不携带任何个人数据。"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:lineSpacingMultiplier="1.35"
-                            android:text="本项目以 GNU AGPL v3.0-or-later 开源。"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnPrivacyPolicy"
-                                style="@style/GripPrimaryButton"
-                                android:layout_width="0dp"
-                                android:layout_height="42dp"
-                                android:layout_weight="1"
-                                android:minHeight="0dp"
-                                android:text="隐私政策"
-                                android:textSize="13.5sp" />
-
-                            <Space
-                                android:layout_width="8dp"
-                                android:layout_height="1dp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnLicense"
-                                style="@style/GripTonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="42dp"
-                                android:layout_weight="1"
-                                android:minHeight="0dp"
-                                android:text="AGPL-3.0 许可"
-                                android:textSize="13.5sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
             </LinearLayout>
 
             <!-- ==================== 实验 ==================== -->
@@ -1508,6 +2327,168 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
+
+                <TextView
+                    style="@style/AppleGroupHeader"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="个人训练数据" />
+
+                <com.google.android.material.card.MaterialCardView
+                    style="@style/GripCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingStart="16dp"
+                        android:paddingTop="16dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="14dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:lineSpacingMultiplier="1.3"
+                            android:text="导出数据并「发给我」，可以帮助我训练更准确的握姿模型。全程只采集传感器数据和滑动轨迹数据（触点时间与坐标），绝不会收集你的任何隐私（不含通讯录、通话、短信、照片、账号或位置等）。数据默认只保存在本机，只有你主动点击「发给我」才会通过邮件发出。"
+                            android:textColor="?attr/gsTextSecondary"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="本次采集标签（决定接下来录到的轨迹属于哪只手）"
+                            android:textColor="?attr/gsTextPrimary"
+                            android:textSize="13.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/bg_segment_track"
+                            android:orientation="horizontal"
+                            android:padding="2dp">
+
+                            <TextView
+                                android:id="@+id/segTrainLabelLeft"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:gravity="center"
+                                android:text="左手样本"
+                                android:textSize="12.5sp" />
+
+                            <TextView
+                                android:id="@+id/segTrainLabelRight"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:gravity="center"
+                                android:text="右手样本"
+                                android:textSize="12.5sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvTrainCaptureStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:lineSpacingMultiplier="1.3"
+                            android:text="未在采集"
+                            android:textColor="?attr/gsTextPrimary"
+                            android:textSize="13.5sp" />
+
+                        <TextView
+                            android:id="@+id/tvTrainChannelHint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:lineSpacingMultiplier="1.25"
+                            android:text=""
+                            android:textColor="?attr/gsTextSecondary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnToggleTrainCapture"
+                                style="@style/GripPrimaryButton"
+                                android:layout_width="0dp"
+                                android:layout_height="44dp"
+                                android:layout_weight="1"
+                                android:text="开始采集"
+                                android:textSize="14sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnExportTrainJsonl"
+                                style="@style/GripTonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="44dp"
+                                android:layout_weight="1"
+                                android:layout_marginStart="8dp"
+                                android:text="导出 JSONL"
+                                android:textSize="14sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnExportTrainCsv"
+                                style="@style/GripTonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="44dp"
+                                android:layout_weight="1"
+                                android:text="导出 CSV"
+                                android:textSize="14sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnClearTrainData"
+                                style="@style/GripTonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="44dp"
+                                android:layout_weight="1"
+                                android:layout_marginStart="8dp"
+                                android:text="清空数据"
+                                android:textSize="14sp" />
+                        </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSendTrainData"
+                            style="@style/GripTonalButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="8dp"
+                            android:text="发给我（邮件发送至 support@7319520.xyz）"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:text="最近采集样本（可改标签或删除误采轨迹）"
+                            android:textColor="?attr/gsTextSecondary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:id="@+id/trainSampleListContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:layout_marginTop="4dp" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
 
                 <TextView
                     style="@style/AppleGroupHeader"
@@ -1540,7 +2521,7 @@
                             android:layout_marginBottom="16dp"
                             android:lineSpacingMultiplier="1.25"
                             android:text="开启联动胶囊后，换手时胶囊会移到另一侧；握持高低变化时，胶囊高度也会跟着调整。离开本页自动释放传感器流。"
-                            android:textColor="@color/text_secondary"
+                            android:textColor="?attr/gsTextSecondary"
                             android:textSize="12sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -1574,7 +2555,7 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="左右跟手测试板"
-                                android:textColor="@color/text_primary"
+                                android:textColor="?attr/gsTextPrimary"
                                 android:textSize="15sp"
                                 android:textStyle="bold" />
 
@@ -1584,7 +2565,7 @@
                                 android:layout_marginTop="4dp"
                                 android:layout_marginBottom="10dp"
                                 android:text="点按直出 · 滑动切边 · 长按重置"
-                                android:textColor="@color/text_secondary"
+                                android:textColor="?attr/gsTextSecondary"
                                 android:textSize="12.5sp" />
 
                             <com.gripsense.caller.debug.TouchTestPadView
@@ -1599,7 +2580,7 @@
                                 android:layout_marginTop="8dp"
                                 android:lineSpacingMultiplier="1.2"
                                 android:text="触点坐标诊断初始化中…"
-                                android:textColor="@color/text_secondary"
+                                android:textColor="?attr/gsTextSecondary"
                                 android:textSize="11.5sp" />
 
                             <TextView
@@ -1608,7 +2589,7 @@
                                 android:layout_marginTop="8dp"
                                 android:lineSpacingMultiplier="1.2"
                                 android:text="模拟场景只影响演示，不会拨打电话。发真实测试横幅用于验证通知监听与侧边胶囊的接听/挂断链路。"
-                                android:textColor="@color/text_secondary"
+                                android:textColor="?attr/gsTextSecondary"
                                 android:textSize="11.5sp" />
                         </LinearLayout>
 
@@ -1697,7 +2678,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:text="接听 / 拒接链路检查"
-                            android:textColor="@color/text_primary"
+                            android:textColor="?attr/gsTextPrimary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
@@ -1707,7 +2688,7 @@
                             android:layout_marginTop="6dp"
                             android:lineSpacingMultiplier="1.3"
                             android:text="查看电话权限、通知动作按钮、TelecomManager 与 Shizuku 兜底是否就绪。真实来电优先使用系统通知的接听/拒接动作，失败后自动降级。"
-                            android:textColor="@color/text_secondary"
+                            android:textColor="?attr/gsTextSecondary"
                             android:textSize="12.5sp" />
 
                         <com.google.android.material.button.MaterialButton
@@ -1730,20 +2711,21 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@color/card_bg"
+        android:background="?attr/gsCardBg"
         android:orientation="vertical">
 
         <View
+            android:id="@+id/bottomBarDivider"
             android:layout_width="match_parent"
             android:layout_height="0.6dp"
             android:alpha="0.6"
-            android:background="@color/hairline" />
+            android:background="?attr/gsHairline" />
 
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/bottomNav"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/card_bg"
+            android:background="?attr/gsCardBg"
             app:itemIconTint="@color/nav_item_color"
             app:itemTextColor="@color/nav_item_color"
             app:labelVisibilityMode="labeled"

@@ -3,7 +3,7 @@
     android:id="@+id/calibrationRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_page"
+    android:background="?attr/gsBgPage"
     android:clipToPadding="false">
 
     <LinearLayout
@@ -18,7 +18,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="左右手握姿校准"
-            android:textColor="@color/text_primary"
+            android:textColor="?attr/gsTextPrimary"
             android:textSize="28sp"
             android:textStyle="bold" />
 
@@ -28,7 +28,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:text="只需 2 步采集，不摸屏幕也能认出手"
-            android:textColor="@color/text_secondary"
+            android:textColor="?attr/gsTextSecondary"
             android:textSize="15sp" />
 
         <TextView
@@ -39,7 +39,7 @@
             android:background="@drawable/bg_card"
             android:lineSpacingMultiplier="1.4"
             android:padding="18dp"
-            android:textColor="@color/text_primary"
+            android:textColor="?attr/gsTextPrimary"
             android:textSize="15sp" />
 
         <!-- 实时状态大字卡（替代原拇指滑动框，手指不需要碰屏幕） -->
@@ -59,7 +59,7 @@
                 android:padding="14dp"
                 android:lineSpacingMultiplier="1.25"
                 android:text="请按上方提示自然握住手机"
-                android:textColor="@color/text_primary"
+                android:textColor="?attr/gsTextPrimary"
                 android:textSize="17sp"
                 android:textStyle="bold" />
         </FrameLayout>
@@ -71,7 +71,9 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:max="1000"
-            android:progress="0" />
+            android:progress="0"
+            android:progressTint="?attr/gsAccent"
+            android:progressBackgroundTint="?attr/gsSegmentBg" />
 
         <TextView
             android:id="@+id/tvCounter"
@@ -80,7 +82,7 @@
             android:layout_marginTop="14dp"
             android:gravity="center"
             android:text="准备开始"
-            android:textColor="@color/brand_green"
+            android:textColor="?attr/gsAccent"
             android:textSize="26sp"
             android:textStyle="bold" />
 
@@ -92,7 +94,7 @@
             android:background="@drawable/bg_card"
             android:lineSpacingMultiplier="1.4"
             android:padding="14dp"
-            android:textColor="@color/text_primary"
+            android:textColor="?attr/gsTextPrimary"
             android:textSize="13sp"
             android:visibility="gone" />
 

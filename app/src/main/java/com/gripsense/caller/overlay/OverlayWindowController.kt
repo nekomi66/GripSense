@@ -139,7 +139,7 @@ class OverlayWindowController(private val context: Context) {
             val view = capsuleView ?: return
             val centerY = lp.y + view.primaryCenterOffsetInView()
             val screenH = ScreenMetricsUtil.screenSize(context).y.toFloat()
-            val newRatio = ((centerY + deltaYPx) / screenH).coerceIn(0.30f, 0.80f)
+            val newRatio = ((centerY + deltaYPx - positionOffsetPx()) / screenH).coerceIn(0.30f, 0.80f)
             applyTargetRatio(newRatio)
         }
 
@@ -198,28 +198,36 @@ class OverlayWindowController(private val context: Context) {
         return Gravity.TOP or (if (side.isLeft) Gravity.LEFT else Gravity.RIGHT)
     }
 
+    private fun currentAppearance(): CapsuleAppearance = prefs.readCapsuleAppearance(isBlurActive())
+
+    /** 主体宽度（含尺寸档位缩放），与 CapsuleView 共用 CapsuleMetrics，两侧绝不分叉。 */
     private fun bodyWidthPx(inCall: Boolean = currentSession?.isSecondaryInCall == true): Int {
-        return when (prefs.capsuleFormStyle) {
-            CapsuleFormStyle.CLASSIC_BUTTONS,
-            CapsuleFormStyle.SWIPE_VERTICAL -> context.resources.getDimensionPixelSize(R.dimen.capsule_width)
-            CapsuleFormStyle.BUBBLE_SLIM -> context.resources.getDimensionPixelSize(R.dimen.capsule_b_width)
-            CapsuleFormStyle.HORIZONTAL_BAR -> ScreenMetricsUtil.dp(context, if (inCall) 236f else 204f)
-            CapsuleFormStyle.MINI_FLOATING -> ScreenMetricsUtil.dp(context, 54f)
-        }
+        val a = currentAppearance()
+        return CapsuleMetrics.bodyWidthPx(context, a.formStyle, a.sizePreset, inCall)
+    }
+
+    /** 主体 + 投影预留：窗口比主体多出的内侧空间，避免 elevation 阴影被窗口边界裁切。 */
+    private fun bodyWindowWidthPx(inCall: Boolean = currentSession?.isSecondaryInCall == true): Int {
+        val a = currentAppearance()
+        return bodyWidthPx(inCall) + CapsuleMetrics.shadowInsetPx(context, a.shadowStyle)
     }
 
     private fun windowTotalWidthPx(inCall: Boolean = currentSession?.isSecondaryInCall == true): Int {
-        return if (prefs.capsuleFormStyle == CapsuleFormStyle.BUBBLE_SLIM) {
-            ScreenMetricsUtil.dp(context, 74f) + ScreenMetricsUtil.dp(context, 152f) + ScreenMetricsUtil.dp(context, 8f)
+        val a = currentAppearance()
+        val shadowInset = CapsuleMetrics.shadowInsetPx(context, a.shadowStyle)
+        return if (a.formStyle == CapsuleFormStyle.BUBBLE_SLIM) {
+            ScreenMetricsUtil.dp(context, 74f) + ScreenMetricsUtil.dp(context, 152f) +
+                ScreenMetricsUtil.dp(context, 8f) + shadowInset
         } else {
-            bodyWidthPx(inCall)
+            bodyWindowWidthPx(inCall)
         }
     }
 
     private fun desiredWindowWidthPx(view: CapsuleView?, inCall: Boolean = currentSession?.isSecondaryInCall == true): Int {
-        val isBubbleStyle = prefs.capsuleFormStyle == CapsuleFormStyle.BUBBLE_SLIM
-        val useBubbleWidth = isBubbleStyle && !redactForDisplay && (view?.isShowingBubbleNow() != false)
-        return if (useBubbleWidth) windowTotalWidthPx(inCall) else bodyWidthPx(inCall)
+        val a = currentAppearance()
+        val useBubbleWidth = a.formStyle == CapsuleFormStyle.BUBBLE_SLIM &&
+            !redactForDisplay && (view?.isShowingBubbleNow() != false)
+        return if (useBubbleWidth) windowTotalWidthPx(inCall) else bodyWindowWidthPx(inCall)
     }
 
     private fun offScreenOffsetX(side: HandSide): Float {
@@ -231,17 +239,22 @@ class OverlayWindowController(private val context: Context) {
     private fun applyWindowBlurFlags(lp: WindowManager.LayoutParams) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val mode = CapsuleMaterialMode.fromName(prefs.materialModeName)
+            val radiusDp = prefs.capsuleBlurRadiusDp
             val wantBlur = BlurSupport.isApiSupported() && blurMonitor.isCrossWindowBlurEnabled &&
-                mode == CapsuleMaterialMode.SYSTEM_BLUR
+                mode == CapsuleMaterialMode.SYSTEM_BLUR && radiusDp > 0
             if (wantBlur) {
                 lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                lp.blurBehindRadius = ScreenMetricsUtil.dp(context, BlurSupport.DEFAULT_BLUR_BEHIND_RADIUS_DP)
+                lp.blurBehindRadius = ScreenMetricsUtil.dp(context, radiusDp.toFloat())
             } else {
                 lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
                 lp.blurBehindRadius = 0
             }
         }
     }
+
+    /** 纵向位置偏好带来的固定偏移（dp → px）；MID 为 0。 */
+    private fun positionOffsetPx(): Int =
+        ScreenMetricsUtil.dp(context, currentAppearance().positionPreset.offsetDp)
 
     private fun updateGestureExclusion() {
         val view = capsuleView ?: return
@@ -258,11 +271,13 @@ class OverlayWindowController(private val context: Context) {
         val view = capsuleView ?: return
         val screenH = ScreenMetricsUtil.screenSize(context).y.toFloat()
         val clampedRatio = ScreenMetricsUtil.clampTargetRatio(ratio)
-        val targetY = clampedRatio * screenH
+        val offsetPx = positionOffsetPx()
+        val targetY = clampedRatio * screenH + offsetPx
         val centerOffset = view.primaryCenterOffsetInView()
         val maxLpY = if (view.height > 0) (screenH - view.height).roundToInt().coerceAtLeast(0) else (screenH * 0.88f).roundToInt().coerceAtLeast(0)
         lp.y = (targetY - centerOffset).roundToInt().coerceIn(0, maxLpY)
-        currentTargetRatio = ((lp.y + centerOffset) / screenH).coerceIn(0.30f, 0.80f)
+        // currentTargetRatio 始终保存“握持高度比例”（不含位置偏移），避免偏移被学习进热区或拖拽时累加
+        currentTargetRatio = ((lp.y + centerOffset - offsetPx) / screenH).coerceIn(0.30f, 0.80f)
         if (view.parent != null) {
             try {
                 windowManager?.updateViewLayout(view, lp)
@@ -345,7 +360,7 @@ class OverlayWindowController(private val context: Context) {
         val screenH = ScreenMetricsUtil.screenSize(context).y.toFloat()
         val clampedRatio = ScreenMetricsUtil.clampTargetRatio(targetRatio)
         val estimatedCenterOffset = view.primaryCenterOffsetInView()
-        val estimatedY = (clampedRatio * screenH - estimatedCenterOffset)
+        val estimatedY = (clampedRatio * screenH + positionOffsetPx() - estimatedCenterOffset)
             .roundToInt()
             .coerceIn(0, (screenH * 0.88f).roundToInt().coerceAtLeast(0))
 
@@ -515,6 +530,7 @@ class OverlayWindowController(private val context: Context) {
         animateShimmer: Boolean
     ) {
         val appearance = prefs.readCapsuleAppearance(isBlurActive())
+        animator.animStyle = appearance.animStyle
         view.bind(
             session = session,
             redact = redactForDisplay,
@@ -533,7 +549,6 @@ class OverlayWindowController(private val context: Context) {
         val view = capsuleView ?: return
         val s = currentSession ?: return
         val displaySession = if (pendingSide != null) s.copy(side = activeSide) else s
-        // 只改视觉，绝不触碰 Y（弹出即锁定 Y 轴）
         bindCapsule(view, displaySession, animateShimmer = false)
         val lp = layoutParams
         if (lp != null) {
@@ -545,6 +560,14 @@ class OverlayWindowController(private val context: Context) {
             } catch (_: RuntimeException) {
             }
             updateGestureExclusion()
+            if (!isPressLocked()) {
+                // 尺寸 / 纵向位置偏好变化后，按握持高度重新对齐胶囊中心（等新布局完成再算实测偏移）
+                view.post {
+                    if (capsuleView === view && view.parent != null) {
+                        applyTargetRatio(currentTargetRatio)
+                    }
+                }
+            }
         }
     }
 
@@ -565,8 +588,9 @@ class OverlayWindowController(private val context: Context) {
     private fun shrinkWindowToCapsuleWidth() {
         val lp = layoutParams ?: return
         val view = capsuleView ?: return
-        if (!view.isShowingBubbleNow() && lp.width != bodyWidthPx()) {
-            lp.width = bodyWidthPx()
+        val target = bodyWindowWidthPx()
+        if (!view.isShowingBubbleNow() && lp.width != target) {
+            lp.width = target
             if (view.parent != null) {
                 try {
                     windowManager?.updateViewLayout(view, lp)
@@ -605,8 +629,9 @@ class OverlayWindowController(private val context: Context) {
     private fun resetLpWidthToBodyWidth() {
         val lp = layoutParams ?: return
         val view = capsuleView ?: return
-        if (lp.width != bodyWidthPx()) {
-            lp.width = bodyWidthPx()
+        val target = bodyWindowWidthPx()
+        if (lp.width != target) {
+            lp.width = target
             if (view.parent != null) {
                 try {
                     windowManager?.updateViewLayout(view, lp)

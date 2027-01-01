@@ -7,6 +7,11 @@ package com.gripsense.caller.overlay
  * 3. BUBBLE_SLIM：64dp 极窄胶囊 + 内侧毛玻璃信息气泡（2.5 秒自动收起）
  * 4. HORIZONTAL_BAR：横向贴边灵动药丸条（信息与按钮横向并排，纵向占用最小）
  * 5. MINI_FLOATING：54dp 超窄纯图标微胶囊（极致隐形，不遮挡屏幕内容）
+ * 6. TRIO：74dp 三键纵排（接听 / 免提 / 挂断）
+ * 7. PUCK：134dp 贴边半圆盘
+ * 8. RIBBON：30dp 双段侧条（系统绿接听 / 系统红拒接）
+ * 9. CARD：236dp 来电名片（药丸动作键）
+ * 10. WAVE：72dp 声波律动
  */
 enum class CapsuleFormStyle(
     val prefValue: String,
@@ -37,6 +42,31 @@ enum class CapsuleFormStyle(
         prefValue = "MINI_FLOATING",
         label = "极简微丸",
         description = "54dp 超窄纯图标微胶囊：隐藏大段文字，仅保留顶部小头像与紧凑按键，极致轻巧隐形。"
+    ),
+    TRIO(
+        prefValue = "TRIO",
+        label = "三键纵排",
+        description = "74dp 窄身三键纵排：头像与姓名之下依次显示接听、免提、挂断，来电时就能看到通话中的操作面板。"
+    ),
+    PUCK(
+        prefValue = "PUCK",
+        label = "贴边圆盘",
+        description = "134dp 贴边半圆盘：整块圆盘从屏幕边缘探出，姓名下方是放大的接听键与一枚挂断键，拇指一按就到。"
+    ),
+    RIBBON(
+        prefValue = "RIBBON",
+        label = "双段侧条",
+        description = "30dp 双段侧条：上半段系统绿接听、下半段系统红拒接，白字竖排；只响应尺寸、圆角、高光与投影，接通后回落为经典三键。"
+    ),
+    CARD(
+        prefValue = "CARD",
+        label = "来电名片",
+        description = "236dp 来电名片：头像、姓名、副标与号码纵向排开，底部两枚药丸动作键（图标 + 接听 / 挂断）。"
+    ),
+    WAVE(
+        prefValue = "WAVE",
+        label = "声波律动",
+        description = "72dp 声波律动：头像与姓名下方是 7 根错相律动的声波竖条，紧凑双键横排，适合音频与通话场景。"
     );
 
     companion object {

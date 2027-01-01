@@ -43,6 +43,10 @@ class GripUserService : IGripUserService.Stub {
     }
 
     private val extractor = TouchFeatureExtractor()
+    private val trainingRecorder = com.gripsense.caller.engine.PersonalTraceRecorder(maxPending = 600)
+
+    @Volatile
+    private var lastTrainingSyncMs: Long = 0L
     private val windowProbe = ForegroundWindowProbe()
     private val callbacks = android.os.RemoteCallbackList<ITouchFeatureCallback>()
     private val callbackLock = Any()
@@ -55,6 +59,13 @@ class GripUserService : IGripUserService.Stub {
     private var clientWantsTouch: Boolean = false
 
     init {
+        extractor.trainingCaptureListener = { pts, now, w, h ->
+            // 心跳租约：主进程每 ~0.9s 轮询续期一次；主进程被杀/崩溃超过 5s 未续期时自动停止开新轨迹，防止后台无限采集吃内存
+            if (trainingRecorder.activeLabel != null && now - lastTrainingSyncMs > 5_000L) {
+                trainingRecorder.activeLabel = null
+            }
+            trainingRecorder.onFrame(pts, now, w, h)
+        }
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             try {
                 HiddenApiBypass.addHiddenApiExemptions("L")
@@ -152,6 +163,31 @@ class GripUserService : IGripUserService.Stub {
     override fun setHandModelMode(modeName: String?) {
         com.gripsense.caller.engine.HandModelModeRegistry.mode =
             com.gripsense.caller.engine.HandModelMode.fromName(modeName)
+    }
+
+    /** 接收主进程下发的采集开关/当前手标签，返回最近结算的样本 JSON 列表（由主进程负责写私有目录）。 */
+    override fun exchangeTrainingData(configJson: String?): List<String> {
+        return try {
+            val obj = org.json.JSONObject(configJson ?: "{}")
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (obj.optBoolean("clearPending", false)) {
+                trainingRecorder.clearAll()
+                return emptyList()
+            }
+            val enabled = obj.optBoolean("enabled", false)
+            val rawLabel = obj.optString("label", "")
+            val label = if (rawLabel == "left" || rawLabel == "right") rawLabel else "left"
+            if (enabled) lastTrainingSyncMs = nowMs
+            trainingRecorder.activeLabel = if (enabled) label else null
+            if (!enabled) {
+                trainingRecorder.finishActiveToPending()
+            }
+            trainingRecorder.expireStale(nowMs)
+            // 单批限 24 条：防止 120 条长轨迹 JSON 超过 Binder 1MB 事务上限导致 TransactionTooLargeException（样本已出队即丢）
+            trainingRecorder.drainSamples(24).map { it.toJson() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     override fun setScreenMetrics(widthPx: Int, heightPx: Int) {
@@ -447,7 +483,7 @@ class GripUserService : IGripUserService.Stub {
     }
 
     companion object {
-        const val PROTOCOL_VERSION: Int = 14
+        const val PROTOCOL_VERSION: Int = 15
         private val SAFE_ARG_REGEX = Regex("^[A-Za-z0-9._/]+$")
     }
 }
