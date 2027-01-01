@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GripSense 页面风格语义 Token：由 Harmony（华为设计）与 Apple（苹果设计）两套主题分别赋值 -->
+    <attr name="gsBgPage" format="color" />
+    <attr name="gsCardBg" format="color" />
+    <attr name="gsCardStroke" format="color" />
+    <attr name="gsSurface" format="color" />
+    <attr name="gsTextPrimary" format="color" />
+    <attr name="gsTextSecondary" format="color" />
+    <attr name="gsAccent" format="color" />
+    <attr name="gsAccentSoft" format="color" />
+    <attr name="gsGreen" format="color" />
+    <attr name="gsRed" format="color" />
+    <attr name="gsHairline" format="color" />
+    <attr name="gsSegmentBg" format="color" />
+    <attr name="gsSegmentSelectedBg" format="color" />
+    <attr name="gsSegmentSelectedText" format="color" />
+    <attr name="gsPrimaryCta" format="color" />
+    <attr name="gsPillText" format="color" />
+    <attr name="gsAuroraA" format="color" />
+    <attr name="gsAuroraB" format="color" />
+    <attr name="gsAuroraC" format="color" />
+    <attr name="gsCardRadius" format="dimension" />
+    <attr name="gsCardStrokeWidth" format="dimension" />
+    <attr name="gsBtnRadius" format="dimension" />
+    <attr name="gsSegmentThumbRadius" format="dimension" />
+    <attr name="gsSwitchOn" format="color" />
+    <attr name="gsSwitchTrack" format="color" />
+    <attr name="gsTonalBg" format="color" />
+    <attr name="gsCardPlainRadius" format="dimension" />
+    <attr name="gsSegmentTrackRadius" format="dimension" />
+    <attr name="gsConsoleRadius" format="dimension" />
+    <attr name="gsIsHarmony" format="boolean" />
+</resources>

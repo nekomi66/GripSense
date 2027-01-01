@@ -24,7 +24,8 @@ import kotlin.math.roundToInt
 enum class CapsuleMaterialMode(val label: String) {
     SYSTEM_BLUR("原生毛玻璃"),
     FROSTED("经典磨砂"),
-    LIQUID("液态玻璃");
+    LIQUID("液态玻璃"),
+    SOLID("纯色");
 
     companion object {
         fun fromName(name: String?): CapsuleMaterialMode {
@@ -183,10 +184,15 @@ class GlassSurfaceDrawable(
             CapsuleMaterialMode.LIQUID -> if (dark) 12 else 9
             CapsuleMaterialMode.FROSTED -> 22
             CapsuleMaterialMode.SYSTEM_BLUR -> if (appearance.blurActive) 8 else 20
+            CapsuleMaterialMode.SOLID -> 0
         }
         noiseAlpha = (baseNoiseAlpha * opacityScale).roundToInt().coerceIn(0, 255)
 
-        val shimmerAlphaScale = (if (mode == CapsuleMaterialMode.LIQUID) 1f else 0.45f) * opacityScale
+        val shimmerAlphaScale = when (mode) {
+            CapsuleMaterialMode.LIQUID -> 1f
+            CapsuleMaterialMode.SOLID -> 0f
+            else -> 0.45f
+        } * opacityScale
         val peakAlpha = (if (dark) 64 else 95) * shimmerAlphaScale
         val tintRgb = palette.shimmerTintColor
         val tintR = Color.red(tintRgb)
@@ -202,18 +208,36 @@ class GlassSurfaceDrawable(
 
         strokeInnerPaint.color = scaleColorAlpha(palette.innerStrokeColor, rimScale)
         strokeInnerPaint.alpha = (Color.alpha(strokeInnerPaint.color) * drawableAlpha / 255).coerceIn(0, 255)
+
+        strokeOuterPaint.strokeWidth = when (appearance.edgeStyle) {
+            CapsuleEdgeStyle.OFF -> 0f
+            CapsuleEdgeStyle.STD -> maxOf(1f, density * 0.72f)
+            CapsuleEdgeStyle.STRONG -> maxOf(1f, density * 1.5f)
+        }
+    }
+
+    private fun outerCornerRadiusPx(h: Float): Float {
+        return when (appearance.cornerStyle) {
+            CapsuleCornerStyle.EDGE -> minOf(outerRadiusPx, h / 2f)
+            CapsuleCornerStyle.ROUND,
+            CapsuleCornerStyle.SQUARE,
+            CapsuleCornerStyle.SOFT -> minOf(appearance.cornerStyle.fixedDp * density, h / 2f)
+            CapsuleCornerStyle.PILL -> h / 2f
+        }
     }
 
     private fun innerRadiusPxForHeight(h: Float): Float {
-        return when (appearance.formStyle) {
-            CapsuleFormStyle.HORIZONTAL_BAR -> minOf(28f * density, h / 2f)
-            CapsuleFormStyle.MINI_FLOATING -> minOf(24f * density, h / 2f)
-            else -> 30f * density
+        return when (appearance.cornerStyle) {
+            CapsuleCornerStyle.ROUND,
+            CapsuleCornerStyle.SQUARE,
+            CapsuleCornerStyle.SOFT -> minOf(appearance.cornerStyle.fixedDp * density, h / 2f)
+            CapsuleCornerStyle.PILL -> h / 2f
+            CapsuleCornerStyle.EDGE -> minOf(CapsuleMetrics.formInnerRadiusDp(appearance.formStyle) * density, h / 2f)
         }
     }
 
     private fun buildRadii(h: Float): FloatArray {
-        val o = minOf(outerRadiusPx, h / 2f)
+        val o = outerCornerRadiusPx(h)
         val i = innerRadiusPxForHeight(h)
         return if (side.isLeft) {
             floatArrayOf(o, o, i, i, i, i, o, o)
@@ -281,8 +305,13 @@ class GlassSurfaceDrawable(
         )
 
         val rimRgb = ColorUtils.setAlphaComponent(palette.outerStrokeColor, 255)
+        val edgeBoost = when (appearance.edgeStyle) {
+            CapsuleEdgeStyle.OFF -> 0f
+            CapsuleEdgeStyle.STD -> 1f
+            CapsuleEdgeStyle.STRONG -> 1.9f
+        }
         val outerStrokeColors = IntArray(OUTER_STROKE_ALPHAS.size) { idx ->
-            val a = (OUTER_STROKE_ALPHAS[idx] * rimScale).roundToInt().coerceIn(0, 255)
+            val a = (OUTER_STROKE_ALPHAS[idx] * rimScale * edgeBoost).roundToInt().coerceIn(0, 255)
             ColorUtils.setAlphaComponent(rimRgb, a)
         }
         outerStrokeShader = LinearGradient(
@@ -371,10 +400,22 @@ class GlassSurfaceDrawable(
 
         canvas.restore()
 
-        // 6. 外沿折射渐变描边（左上亮 -> 侧翼暗 -> 底边微反光，真实玻璃厚度感）
-        strokeOuterPaint.shader = outerStrokeShader
-        canvas.drawPath(strokePath, strokeOuterPaint)
-        strokeOuterPaint.shader = null
+        // 6. 外沿折射渐变描边（左上亮 -> 侧翼暗 -> 底边微反光，真实玻璃厚度感）；关闭高光边框时不描边
+        if (appearance.edgeStyle != CapsuleEdgeStyle.OFF) {
+            strokeOuterPaint.shader = outerStrokeShader
+            canvas.drawPath(strokePath, strokeOuterPaint)
+            strokeOuterPaint.shader = null
+        }
+        // 6b. 高光边框「强」：顶部 1dp 镜面高光线
+        if (appearance.edgeStyle == CapsuleEdgeStyle.STRONG) {
+            overlayPaint.shader = null
+            overlayPaint.color = Color.argb(200, 255, 255, 255)
+            val lineH = maxOf(1f, density * 1f)
+            canvas.save()
+            canvas.clipRect(0f, 0f, w, h * 0.32f)
+            canvas.drawRect(0f, 0f, w, lineH, overlayPaint)
+            canvas.restore()
+        }
 
         // 7. 内层极细棱线（液态玻璃双层厚度）
         if (appearance.materialMode == CapsuleMaterialMode.LIQUID) {

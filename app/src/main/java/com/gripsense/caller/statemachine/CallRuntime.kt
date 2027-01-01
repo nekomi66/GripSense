@@ -37,6 +37,7 @@ import com.gripsense.caller.extract.CallNotificationParser
 import com.gripsense.caller.extract.ContactEnricher
 import com.gripsense.caller.filter.ForegroundBlacklistFilter
 import com.gripsense.caller.ipc.TouchFeatureSnapshot
+import com.gripsense.caller.overlay.CapsuleFormStyle
 import com.gripsense.caller.overlay.OverlayWindowController
 import com.gripsense.caller.permission.PermissionHealthChecker
 import com.gripsense.caller.service.CallOverlayService
@@ -388,6 +389,8 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     private var lastKnownCallerTitle: String = "通话中"
     private var secondaryTogglePreviewState: Boolean = false
     private var secondaryMutePreviewState: Boolean = false
+    /** 三键纵排（TRIO）来电态点了「免提」：接听成功后自动打开扬声器，只生效一次。 */
+    private var answerWithSpeakerPending: Boolean = false
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -1271,7 +1274,16 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
         showRealSession(session, isNewArrival = true, explicitInitialRatio = explicitRatio)
     }
 
+    /** 仅看屏幕方向（不是加速度计躺姿）：平放在桌上未必是横屏，屏幕转成横屏才算。 */
+    private fun isLandscapeScreen(): Boolean =
+        appContext.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
     private fun showRealSession(session: CapsuleSession, isNewArrival: Boolean, explicitInitialRatio: Float? = null) {
+        // 「横屏时不显示胶囊」：新来电（含模拟来电）在横屏时静默跳过弹出，不创建悬浮窗；已接通的通话面板不受影响。
+        if (isNewArrival && prefs.landscapeHideCapsule && isLandscapeScreen()) {
+            OverlayEventBus.post("横屏时不显示胶囊：已跳过本次弹出")
+            return
+        }
         // 最终安全网：任何路径（看门狗/重连补投/电话状态回调/联系人补全）都不能在通话中三键仍有效时改弹响铃双键，
         // 除非系统真实处于 CALL_STATE_RINGING（如呼叫等待/第二通新来电）。
         if (!session.isSimulated && !session.isSecondaryInCall) {
@@ -1408,7 +1420,14 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     }
 
     override fun onMuteAction(session: CapsuleSession) {
-        if (!session.isSecondaryInCall) return
+        if (!session.isSecondaryInCall) {
+            // 三键纵排（TRIO）来电态的中间键是「免提」：接听，并在接通后自动打开扬声器
+            if (prefs.capsuleFormStyle == CapsuleFormStyle.TRIO) {
+                answerWithSpeakerPending = true
+                onPrimaryAction(session)
+            }
+            return
+        }
         if (session.isSimulated) {
             secondaryMutePreviewState = !secondaryMutePreviewState
             refreshSecondaryButtonVisual()
@@ -1546,6 +1565,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
 
         // 所有通道均未确认生效：绝不误切通话中三键；若为微信/VoIP 未开启无障碍辅助接听，拉起目标应用让用户直接点按
         pendingActionSessionId = null
+        answerWithSpeakerPending = false
         if (!workingSession.isCarrierCall) {
             val a11yActive = prefs.voipAccessibilityAssistEnabled &&
                 com.gripsense.caller.service.VoipCallAccessibilityService.isConnected()
@@ -1824,6 +1844,13 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
             overlayController.showSession(inCallSession, prefs.hotYRatio(activeSide), "通话中控制")
         }
         overlayController.setInCallToggleStates(secondaryTogglePreviewState, secondaryMutePreviewState)
+        if (answerWithSpeakerPending) {
+            answerWithSpeakerPending = false
+            // 三键纵排「免提」接听：接通瞬间若扬声器尚未开启，立即补开一次
+            if (!secondaryTogglePreviewState) {
+                handleSecondaryPrimaryToggle(inCallSession)
+            }
+        }
         if (!source.isSimulated) {
             startProximityIfNeeded()
         }
@@ -2024,6 +2051,7 @@ object CallRuntime : OverlayWindowController.HostCallbacks {
     }
 
     private fun closeOverlayAndStopSensors(message: String?) {
+        answerWithSpeakerPending = false
         actionExecutor.restoreMutedRingIfNeeded()
         stopRingOverlayWatchdog()
         overlayController.hideEdgeHandle()

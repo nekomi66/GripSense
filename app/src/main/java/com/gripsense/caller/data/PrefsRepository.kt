@@ -60,11 +60,52 @@ class PrefsRepository(context: Context) {
             prefs.edit().putBoolean(KEY_FOLLOW_FINGER, value).apply()
         }
 
-    /** 左右手识别模型选择：BLEND / NEW_LR / CLASSIC，见 engine.HandModelMode。 */
-    var handModelModeName: String
-        get() = prefs.getString(KEY_HAND_MODEL_MODE, "BLEND") ?: "BLEND"
+    /**
+     * 左右手识别模型选择：LING_SEQ / BLEND / CLASSIC，见 engine.HandModelMode。
+     * 升级一次性迁移：本版本首次读取时，把旧默认 BLEND 与已淘汰的 NEW_LR（以及历史 CLASSIC）统一切到 LING_SEQ；
+     * 迁移标记写入后，用户后续手动选择的模式不再被强制覆盖。
+     */
+    /** 页面风格："original"（原风格，默认）/ "fresh"（新风格）。 */
+    /** 个人训练数据采集开关（默认关闭，用户显式开启后才记录）。 */
+    var trainingCaptureEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TRAINING_CAPTURE_ENABLED, false)
         set(value) {
-            prefs.edit().putString(KEY_HAND_MODEL_MODE, value).apply()
+            prefs.edit().putBoolean(KEY_TRAINING_CAPTURE_ENABLED, value).apply()
+        }
+
+    /** 当前个人训练数据采集的手标签："left" 或 "right"。 */
+    var trainingCaptureLabel: String
+        get() = if (prefs.getString(KEY_TRAINING_CAPTURE_LABEL, "left") == "right") "right" else "left"
+        set(value) {
+            prefs.edit().putString(KEY_TRAINING_CAPTURE_LABEL, if (value == "right") "right" else "left").apply()
+        }
+
+    var uiStyleName: String
+        get() {
+            // 融合版：Apple 外观（新风格）为默认；旧用户已保存的 original 仍尊重
+            val raw = prefs.getString(KEY_UI_STYLE_NAME, "fresh") ?: "fresh"
+            return if (raw == "fresh" || raw == "style1" || raw == "harmony") "fresh" else "original"
+        }
+        set(value) {
+            prefs.edit().putString(KEY_UI_STYLE_NAME, value).apply()
+        }
+
+    var handModelModeName: String
+        get() {
+            if (!prefs.getBoolean(KEY_HAND_MODEL_MODE_LINGSEQ_MIGRATED, false)) {
+                prefs.edit()
+                    .putString(KEY_HAND_MODEL_MODE, "LING_SEQ")
+                    .putBoolean(KEY_HAND_MODEL_MODE_LINGSEQ_MIGRATED, true)
+                    .apply()
+                return "LING_SEQ"
+            }
+            return prefs.getString(KEY_HAND_MODEL_MODE, "LING_SEQ") ?: "LING_SEQ"
+        }
+        set(value) {
+            prefs.edit()
+                .putString(KEY_HAND_MODEL_MODE, value)
+                .putBoolean(KEY_HAND_MODEL_MODE_LINGSEQ_MIGRATED, true)
+                .apply()
         }
 
     var materialModeName: String
@@ -103,16 +144,112 @@ class PrefsRepository(context: Context) {
             prefs.edit().putString(KEY_CAPSULE_SKIN_PRESET, value.name).apply()
         }
 
-    var capsuleCustomTintColor: Int
-        get() = prefs.getInt(KEY_CAPSULE_CUSTOM_TINT, 0xFF38BDF8.toInt())
+    /** 自定义皮肤主色 A（兼容旧键 capsule_custom_tint，读取时回退旧键）。 */
+    var capsuleCustomColorA: Int
+        get() = if (prefs.contains(KEY_CAPSULE_CUSTOM_COLOR_A)) {
+            prefs.getInt(KEY_CAPSULE_CUSTOM_COLOR_A, 0xFF38BDF8.toInt())
+        } else {
+            prefs.getInt(KEY_CAPSULE_CUSTOM_TINT, 0xFF38BDF8.toInt())
+        }
         set(value) {
-            prefs.edit().putInt(KEY_CAPSULE_CUSTOM_TINT, value).apply()
+            prefs.edit().putInt(KEY_CAPSULE_CUSTOM_COLOR_A, value).apply()
+        }
+
+    /** 旧属性名保留为别名：老代码（色板、HEX 弹窗）只设这个字段，仍写入主色 A。 */
+    var capsuleCustomTintColor: Int
+        get() = capsuleCustomColorA
+        set(value) {
+            capsuleCustomColorA = value
+        }
+
+    /** 自定义皮肤辅色 B（渐变第二色）。 */
+    var capsuleCustomColorB: Int
+        get() = prefs.getInt(KEY_CAPSULE_CUSTOM_COLOR_B, 0xFF0369A1.toInt())
+        set(value) {
+            prefs.edit().putInt(KEY_CAPSULE_CUSTOM_COLOR_B, value).apply()
+        }
+
+    /** 自定义皮肤内发光色。 */
+    var capsuleCustomGlow: Int
+        get() = prefs.getInt(KEY_CAPSULE_CUSTOM_GLOW, 0xFFBAE6FD.toInt())
+        set(value) {
+            prefs.edit().putInt(KEY_CAPSULE_CUSTOM_GLOW, value).apply()
+        }
+
+    /** 尺寸档位：S（紧凑，0.88）× M（标准，1.00）× L（大，1.14）。 */
+    var capsuleSizeName: String
+        get() = prefs.getString(KEY_CAPSULE_SIZE, "M") ?: "M"
+        set(value) {
+            prefs.edit().putString(KEY_CAPSULE_SIZE, value).apply()
+        }
+
+    /** 圆角：EDGE（贴边，默认）/ ROUND（圆润 24dp）/ PILL（全圆）。 */
+    var capsuleCornerName: String
+        get() = prefs.getString(KEY_CAPSULE_CORNER, "EDGE") ?: "EDGE"
+        set(value) {
+            prefs.edit().putString(KEY_CAPSULE_CORNER, value).apply()
+        }
+
+    /** 高光边框：OFF（关闭）/ STD（标准，默认）/ STRONG（强）。 */
+    var capsuleEdgeName: String
+        get() = prefs.getString(KEY_CAPSULE_EDGE, "STD") ?: "STD"
+        set(value) {
+            prefs.edit().putString(KEY_CAPSULE_EDGE, value).apply()
+        }
+
+    /** 投影：OFF（关闭）/ STD（标准，默认）/ STRONG（强）。 */
+    var capsuleShadowName: String
+        get() = prefs.getString(KEY_CAPSULE_SHADOW, "STD") ?: "STD"
+        set(value) {
+            prefs.edit().putString(KEY_CAPSULE_SHADOW, value).apply()
+        }
+
+    /** 滑入动效：SLIDE（侧滑，默认）/ FADE（淡入）/ ZOOM（缩放）/ NONE（无）。 */
+    var capsuleAnimName: String
+        get() = prefs.getString(KEY_CAPSULE_ANIM, "SLIDE") ?: "SLIDE"
+        set(value) {
+            prefs.edit().putString(KEY_CAPSULE_ANIM, value).apply()
+        }
+
+    /** 纵向位置：MID（居中，默认）/ HIGH（偏高）/ LOW（偏低）。 */
+    var capsulePositionName: String
+        get() = prefs.getString(KEY_CAPSULE_POSITION, "MID") ?: "MID"
+        set(value) {
+            prefs.edit().putString(KEY_CAPSULE_POSITION, value).apply()
+        }
+
+    /** 系统背景模糊半径（dp，0–30；默认 24；0 表示不启用系统模糊）。 */
+    var capsuleBlurRadiusDp: Int
+        get() = prefs.getInt(KEY_CAPSULE_BLUR_RADIUS, 24).coerceIn(0, 30)
+        set(value) {
+            prefs.edit().putInt(KEY_CAPSULE_BLUR_RADIUS, value.coerceIn(0, 30)).apply()
         }
 
     var capsuleOpacityPercent: Int
         get() = prefs.getInt(KEY_CAPSULE_OPACITY_PERCENT, 100).coerceIn(30, 100)
         set(value) {
             prefs.edit().putInt(KEY_CAPSULE_OPACITY_PERCENT, value.coerceIn(30, 100)).apply()
+        }
+
+    /** 胶囊按键填充方式：FILL（实心，默认）/ OUTLINE（描边）/ SOFT（柔和）。 */
+    var capsuleButtonStyleName: String
+        get() = prefs.getString(KEY_CAPSULE_BUTTON_STYLE, "FILL") ?: "FILL"
+        set(value) {
+            prefs.edit().putString(KEY_CAPSULE_BUTTON_STYLE, value).apply()
+        }
+
+    /** 是否显示来电信息（姓名 / 副标题 / 号码 / 分隔线），默认开；关闭后只保留头像与按键。 */
+    var capsuleShowHead: Boolean
+        get() = prefs.getBoolean(KEY_CAPSULE_SHOW_HEAD, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CAPSULE_SHOW_HEAD, value).apply()
+        }
+
+    /** 横屏时不显示胶囊（默认关）：只抑制来电弹出，不影响已接通的通话面板与握姿门限。 */
+    var landscapeHideCapsule: Boolean
+        get() = prefs.getBoolean(KEY_LANDSCAPE_HIDE_CAPSULE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LANDSCAPE_HIDE_CAPSULE, value).apply()
         }
 
     var responseSensitivity: Int
@@ -128,13 +265,26 @@ class PrefsRepository(context: Context) {
         }
 
     fun readCapsuleAppearance(blurActive: Boolean): com.gripsense.caller.overlay.CapsuleAppearance {
+        val customA = capsuleCustomColorA
         return com.gripsense.caller.overlay.CapsuleAppearance(
             formStyle = capsuleFormStyle,
             materialMode = com.gripsense.caller.overlay.CapsuleMaterialMode.fromName(materialModeName),
             skinPreset = capsuleSkinPreset,
-            customTintColor = capsuleCustomTintColor,
+            customTintColor = customA,
             opacityPercent = capsuleOpacityPercent,
-            blurActive = blurActive
+            blurActive = blurActive,
+            buttonStyle = com.gripsense.caller.overlay.CapsuleButtonStyle.fromPref(capsuleButtonStyleName),
+            showHead = capsuleShowHead,
+            sizePreset = com.gripsense.caller.overlay.CapsuleSizePreset.fromPref(capsuleSizeName),
+            cornerStyle = com.gripsense.caller.overlay.CapsuleCornerStyle.fromPref(capsuleCornerName),
+            edgeStyle = com.gripsense.caller.overlay.CapsuleEdgeStyle.fromPref(capsuleEdgeName),
+            shadowStyle = com.gripsense.caller.overlay.CapsuleShadowStyle.fromPref(capsuleShadowName),
+            animStyle = com.gripsense.caller.overlay.CapsuleAnimStyle.fromPref(capsuleAnimName),
+            positionPreset = com.gripsense.caller.overlay.CapsulePositionPreset.fromPref(capsulePositionName),
+            blurRadiusDp = capsuleBlurRadiusDp,
+            customColorA = customA,
+            customColorB = capsuleCustomColorB,
+            customGlow = capsuleCustomGlow
         )
     }
 
@@ -443,13 +593,30 @@ class PrefsRepository(context: Context) {
         private const val KEY_RIGHT_HOT_Y = "right_hot_y_ratio"
         private const val KEY_EDGE_INSET_DP = "edge_safe_inset_dp"
         private const val KEY_MATERIAL_MODE = "material_mode"
+        private const val KEY_TRAINING_CAPTURE_ENABLED = "training_capture_enabled"
+        private const val KEY_TRAINING_CAPTURE_LABEL = "training_capture_label"
+        private const val KEY_UI_STYLE_NAME = "ui_style_name"
         private const val KEY_HAND_MODEL_MODE = "hand_model_mode"
+        private const val KEY_HAND_MODEL_MODE_LINGSEQ_MIGRATED = "hand_model_mode_lingseq_migrated_v1"
         private const val KEY_FOLLOW_FINGER = "follow_finger_demo"
         private const val KEY_LAYOUT_B = "layout_mode_b"
         private const val KEY_CAPSULE_FORM_STYLE = "capsule_form_style"
         private const val KEY_CAPSULE_SKIN_PRESET = "capsule_skin_preset"
         private const val KEY_CAPSULE_CUSTOM_TINT = "capsule_custom_tint"
         private const val KEY_CAPSULE_OPACITY_PERCENT = "capsule_opacity_percent"
+        private const val KEY_CAPSULE_BUTTON_STYLE = "capsule_button_style"
+        private const val KEY_CAPSULE_SHOW_HEAD = "capsule_show_head"
+        private const val KEY_LANDSCAPE_HIDE_CAPSULE = "landscape_hide_capsule"
+        private const val KEY_CAPSULE_CUSTOM_COLOR_A = "capsule_custom_color_a"
+        private const val KEY_CAPSULE_CUSTOM_COLOR_B = "capsule_custom_color_b"
+        private const val KEY_CAPSULE_CUSTOM_GLOW = "capsule_custom_glow"
+        private const val KEY_CAPSULE_SIZE = "capsule_size"
+        private const val KEY_CAPSULE_CORNER = "capsule_corner"
+        private const val KEY_CAPSULE_EDGE = "capsule_edge"
+        private const val KEY_CAPSULE_SHADOW = "capsule_shadow"
+        private const val KEY_CAPSULE_ANIM = "capsule_anim"
+        private const val KEY_CAPSULE_POSITION = "capsule_position"
+        private const val KEY_CAPSULE_BLUR_RADIUS = "capsule_blur_radius_dp"
         private const val KEY_RESPONSE_SENSITIVITY = "response_sensitivity"
         private const val KEY_ALWAYS_ON_SENSOR = "always_on_sensor_enabled"
         private const val KEY_PRIVACY_REDACT = "privacy_redact_enabled"

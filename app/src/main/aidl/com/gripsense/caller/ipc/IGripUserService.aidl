@@ -16,7 +16,7 @@ interface IGripUserService {
 
     void setScreenMetrics(int widthPx, int heightPx) = 6;
     void setKeyboardVisible(boolean visible) = 7;
-    /** 左右手识别模型选择下发：BLEND / NEW_LR / CLASSIC */
+    /** 左右手识别模型选择下发：LING_SEQ / BLEND / CLASSIC */
     void setHandModelMode(String modeName) = 8;
     void resetTouchMemory(float factor) = 9;
 
@@ -43,6 +43,9 @@ interface IGripUserService {
     /** 通过 Shell UID 控制免提扬声器与麦克风静音 */
     boolean setSpeakerphoneOn(boolean on) = 23;
     boolean setMicrophoneMute(boolean muted) = 24;
+
+    /** 个人训练数据采集配置下发与样本排空：传入 JSON 配置，返回本轮新结算的样本 JSON 列表 */
+    List<String> exchangeTrainingData(String configJson) = 25;
 
     /** Shizuku 标准 UserService 销毁事务码 */
     void destroy() = 16777114;

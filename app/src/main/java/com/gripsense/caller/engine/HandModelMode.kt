@@ -1,24 +1,34 @@
 package com.gripsense.caller.engine
 
 /**
- * 左右手识别模型选择（设置页「左右手识别模型」）。
+ * 左右手识别模型选择（设置页「识别模型与传感」）。
  *
- * - [BLEND] 混合（默认/推荐）：经典内置数据集模型 0.65 + 新训练 HandLrModel 0.35。
- * - [NEW_LR] 新模型：只用 2026-12-28 用 PeerJ CS-487 全量重训的 HandLrModel
- *   （按用户分组 CV 单轨迹 89.7%、用户聚合 96.2%、左召回更均衡）。
- * - [CLASSIC] 经典模型：只用之前的内置数据集模型（kNN + 位置基逻辑回归 + 二维概率表）；
- *   内置模型尚未加载完成时临时回退 HandLrModel，避免触控通道无证据。
+ * - [LING_SEQ] 灵序模型（默认/推荐）：真正基于点序列与时序几何的轻量神经网络集成
+ *   （2 个时序卷积混合网络 + 2 个几何 MLP，共 12,484 参数，推理内置精确镜像对称约束）。
+ *   锁定 27 名未见用户单段准确率 91.91%（AUC 0.9848），全量 134 人分组交叉验证用户级 97.74%。
+ * - [BLEND] 混合：灵序模型 0.70 + 经典内置数据集模型 0.30 共同投票（灵序未就绪时回退经典/位置分）。
+ * - [CLASSIC] 经典模型：只用之前的内置数据集模型（kNN + 位置基逻辑回归 + 二维概率表）。
+ * - [NEW_LR] 旧版静态逻辑回归：保留仅为兼容历史配置解析；界面已不再提供该档，fromName 会将其升级为 LING_SEQ。
  *
- * 个人校准模板在三种模式下优先级都不变，模型只是触控通道的通用先验。
+ * 个人校准模板在三种界面模式下优先级都不变，模型只是触控通道的通用先验。
  */
 enum class HandModelMode {
+    LING_SEQ,
     BLEND,
-    NEW_LR,
-    CLASSIC;
+    CLASSIC,
+    NEW_LR;
 
     companion object {
-        fun fromName(name: String?): HandModelMode =
-            entries.firstOrNull { it.name == name } ?: BLEND
+        /**
+         * 解析持久化或 AIDL 下发的模型名。未知值、空值以及已被淘汰的旧 NEW_LR 一律映射到默认的 LING_SEQ，
+         * 保证旧配置升级后自动用上灵序模型而不是回到旧的逻辑回归。
+         */
+        fun fromName(name: String?): HandModelMode = when (name) {
+            "BLEND" -> BLEND
+            "CLASSIC" -> CLASSIC
+            "LING_SEQ" -> LING_SEQ
+            else -> LING_SEQ
+        }
     }
 }
 
@@ -28,5 +38,5 @@ enum class HandModelMode {
  */
 object HandModelModeRegistry {
     @Volatile
-    var mode: HandModelMode = HandModelMode.BLEND
+    var mode: HandModelMode = HandModelMode.LING_SEQ
 }

@@ -16,7 +16,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Apple HIG + Material Design 3 融合风格的实时智感握姿可视化卡片组件：
+ * 支持双页面风格（新风格 / 原风格）的实时智感握姿可视化卡片组件：
  * - 左侧绘制极简手机轮廓，实时高亮当前握持手侧边（左手蓝 / 右手绿），并用动态发光胶囊标注“手握到的垂直高度”；
  * - 右侧呈现大号握持手徽章、握持位置区间（高位/中位/低位 + 精确百分比 + 证据来源）、滚转角/换手次数与 S 平衡进度条。
  */
@@ -72,17 +72,38 @@ class GripVisualizerView @JvmOverloads constructor(
         val isLeft = state.side == HandSide.LEFT
         val unlearnedFallback = state.active && state.tierLabel == "未学习·兜底"
         val standby = !state.active
-        val accentColor = if (unlearnedFallback || standby) {
-            if (dark) Color.rgb(210, 155, 60) else Color.rgb(196, 128, 20)
-        } else if (isLeft) {
-            if (dark) Color.rgb(10, 132, 255) else Color.rgb(0, 122, 255)
+        val harmony = com.gripsense.caller.ui.UiStyle.isFresh(context)
+        val accentColor: Int
+        val textPrimary: Int
+        val textSecondary: Int
+        val surfaceTint: Int
+        val borderStroke: Int
+        if (harmony) {
+            accentColor = if (unlearnedFallback || standby) {
+                if (dark) Color.rgb(255, 165, 90) else Color.rgb(230, 126, 34)
+            } else if (isLeft) {
+                com.gripsense.caller.ui.UiStyle.color(context, com.gripsense.caller.R.attr.gsAccent)
+            } else {
+                com.gripsense.caller.ui.UiStyle.color(context, com.gripsense.caller.R.attr.gsGreen)
+            }
+            textPrimary = com.gripsense.caller.ui.UiStyle.color(context, com.gripsense.caller.R.attr.gsTextPrimary)
+            textSecondary = com.gripsense.caller.ui.UiStyle.color(context, com.gripsense.caller.R.attr.gsTextSecondary)
+            surfaceTint = com.gripsense.caller.ui.UiStyle.color(context, com.gripsense.caller.R.attr.gsSurface)
+            borderStroke = com.gripsense.caller.ui.UiStyle.color(context, com.gripsense.caller.R.attr.gsCardStroke)
         } else {
-            if (dark) Color.rgb(48, 209, 88) else Color.rgb(52, 199, 89)
+            // 原风格：与历史版本逐像素一致，且不触发每帧 StyledAttributes 分配
+            accentColor = if (unlearnedFallback || standby) {
+                if (dark) Color.rgb(210, 155, 60) else Color.rgb(196, 128, 20)
+            } else if (isLeft) {
+                if (dark) Color.rgb(10, 132, 255) else Color.rgb(0, 122, 255)
+            } else {
+                if (dark) Color.rgb(48, 209, 88) else Color.rgb(52, 199, 89)
+            }
+            textPrimary = if (dark) Color.WHITE else Color.rgb(28, 28, 30)
+            textSecondary = if (dark) Color.rgb(152, 152, 159) else Color.rgb(108, 108, 112)
+            surfaceTint = if (dark) Color.rgb(36, 36, 40) else Color.rgb(242, 242, 247)
+            borderStroke = if (dark) Color.argb(42, 255, 255, 255) else Color.argb(26, 0, 0, 0)
         }
-        val textPrimary = if (dark) Color.WHITE else Color.rgb(28, 28, 30)
-        val textSecondary = if (dark) Color.rgb(152, 152, 159) else Color.rgb(108, 108, 112)
-        val surfaceTint = if (dark) Color.rgb(36, 36, 40) else Color.rgb(242, 242, 247)
-        val borderStroke = if (dark) Color.argb(42, 255, 255, 255) else Color.argb(26, 0, 0, 0)
 
         // 1. 左侧手机握姿剪影（宽约 54dp，居中放置）
         val phoneW = 52f * dp
@@ -96,17 +117,22 @@ class GripVisualizerView @JvmOverloads constructor(
         paint.color = surfaceTint
         canvas.drawRoundRect(phoneRect, 14f * dp, 14f * dp, paint)
 
-        // 手机灵动岛装饰
-        val islandW = 16f * dp
-        val islandH = 4f * dp
-        rect.set(
-            phoneRect.centerX() - islandW * 0.5f,
-            phoneRect.top + 6f * dp,
-            phoneRect.centerX() + islandW * 0.5f,
-            phoneRect.top + 6f * dp + islandH
-        )
-        paint.color = if (dark) Color.rgb(66, 66, 72) else Color.rgb(198, 198, 204)
-        canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint)
+        // 前摄开孔：华为风居中挖孔圆点，苹果风灵动岛胶囊
+        if (harmony) {
+            paint.color = if (dark) Color.rgb(58, 62, 70) else Color.rgb(70, 74, 82)
+            canvas.drawCircle(phoneRect.centerX(), phoneRect.top + 7.5f * dp, 2.1f * dp, paint)
+        } else {
+            val islandW = 16f * dp
+            val islandH = 4f * dp
+            rect.set(
+                phoneRect.centerX() - islandW * 0.5f,
+                phoneRect.top + 6f * dp,
+                phoneRect.centerX() + islandW * 0.5f,
+                phoneRect.top + 6f * dp + islandH
+            )
+            paint.color = if (dark) Color.rgb(66, 66, 72) else Color.rgb(198, 198, 204)
+            canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint)
+        }
 
         // 手机边框
         paint.style = Paint.Style.STROKE

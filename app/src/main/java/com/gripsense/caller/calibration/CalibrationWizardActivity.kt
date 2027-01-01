@@ -212,6 +212,7 @@ class CalibrationWizardActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.gripsense.caller.ui.UiStyle.applyTheme(this)
         super.onCreate(savedInstanceState)
         setupEdgeToEdge()
         setContentView(R.layout.activity_calibration)

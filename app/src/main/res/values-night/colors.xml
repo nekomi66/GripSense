@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Apple HIG + Material Design 3 Tonal Palette (Dark) -->
+    <color name="harmony_blue">#5B96FF</color>
+    <color name="harmony_brand_red">#CF0A2C</color>
+    <color name="harmony_jade">#2AC8A8</color>
+
     <color name="bg_page">#000000</color>
     <color name="card_bg">#1C1C1E</color>
     <color name="card_stroke">#00000000</color>
@@ -23,6 +26,7 @@
 
     <color name="segment_bg">#2C2C2E</color>
     <color name="segment_selected">#636366</color>
+    <color name="segment_selected_text">#FFFFFF</color>
     <color name="secondary_btn_bg">#1B2C44</color>
     <color name="hairline">#38383A</color>
     <color name="brand_green">#0A84FF</color>
@@ -39,4 +43,47 @@
     <color name="pill_bg">#1B2C44</color>
     <color name="pill_text">#78BAFF</color>
     <color name="cal_pad_bg">#16345C</color>
+    <color name="hm_bg_page">#000000</color>
+    <color name="hm_card_bg">#1C1C1E</color>
+    <color name="hm_card_stroke">#1AFFFFFF</color>
+    <color name="hm_surface">#2C2C2E</color>
+    <color name="hm_text_primary">#FFFFFFFF</color>
+    <color name="hm_text_secondary">#99EBEBF5</color>
+    <color name="hm_accent">#0A84FF</color>
+    <color name="hm_accent_soft">#142B4A</color>
+    <color name="hm_green">#30D158</color>
+    <color name="hm_red">#FF453A</color>
+    <color name="hm_hairline">#38383A</color>
+    <color name="hm_segment_bg">#2C2C2E</color>
+    <color name="hm_segment_selected_bg">#636366</color>
+    <color name="hm_segment_selected_text">#FFFFFF</color>
+    <color name="hm_primary_cta">#0A84FF</color>
+    <color name="hm_pill_text">#78BAFF</color>
+    <color name="hm_aurora_a">#0A84FF</color>
+    <color name="hm_aurora_b">#5AC8FA</color>
+    <color name="hm_aurora_c">#AF52DE</color>
+    <color name="capsule_accept">#1F9345</color>
+    <color name="capsule_accept_start">#26A34B</color>
+    <color name="capsule_decline">#C9302C</color>
+    <color name="capsule_decline_start">#E24036</color>
+    <color name="ap_bg_page">#000000</color>
+    <color name="ap_card_bg">#1C1C1E</color>
+    <color name="ap_card_stroke">#00000000</color>
+    <color name="ap_surface">#2A2A2D</color>
+    <color name="ap_text_primary">#FFFFFF</color>
+    <color name="ap_text_secondary">#99EBEBF5</color>
+    <color name="ap_accent">#0A84FF</color>
+    <color name="ap_accent_soft">#142B4A</color>
+    <color name="ap_green">#30D158</color>
+    <color name="ap_red">#FF453A</color>
+    <color name="ap_hairline">#38383A</color>
+    <color name="ap_segment_bg">#2C2C2E</color>
+    <color name="ap_segment_selected_bg">#636366</color>
+    <color name="ap_segment_selected_text">#FFFFFF</color>
+    <color name="ap_primary_cta">#0A84FF</color>
+    <color name="ap_pill_text">#78BAFF</color>
+    <color name="ap_aurora_a">#0A84FF</color>
+    <color name="ap_aurora_b">#5AC8FA</color>
+    <color name="ap_aurora_c">#AF52DE</color>
+    <color name="ap_switch_track">#3A3A3E</color>
 </resources>

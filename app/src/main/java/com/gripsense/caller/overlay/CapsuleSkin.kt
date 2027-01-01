@@ -19,6 +19,19 @@ enum class CapsuleSkinPreset(
     EMERALD("EMERALD", "翡翠森屿", 0xFF10B981.toInt()),
     AMBER_GOLD("AMBER_GOLD", "暖阳鎏金", 0xFFF59E0B.toInt()),
     GLACIER("GLACIER", "冰川银白", 0xFF60A5FA.toInt()),
+    GRAPHITE("GRAPHITE", "石墨灰调", 0xFF71717A.toInt()),
+    OCEAN("OCEAN", "深海蓝调", 0xFF2563EB.toInt()),
+    SUNSET("SUNSET", "落日余晖", 0xFFFB7185.toInt()),
+    LIME("LIME", "青柠汽水", 0xFFA3E635.toInt()),
+    ROSE("ROSE", "玫瑰暗夜", 0xFFBE123C.toInt()),
+    MIDNIGHT("MIDNIGHT", "午夜星空", 0xFF4F46E5.toInt()),
+    MINT("MINT", "薄荷清风", 0xFF2DD4BF.toInt()),
+    PEACH("PEACH", "蜜桃气泡", 0xFFFDA4AF.toInt()),
+    LAVENDER("LAVENDER", "薰衣草", 0xFFA78BFA.toInt()),
+    MOCHA("MOCHA", "摩卡拿铁", 0xFFA16207.toInt()),
+    CRIMSON("CRIMSON", "赤焰", 0xFFEF4444.toInt()),
+    FOREST("FOREST", "深林", 0xFF16A34A.toInt()),
+    TWILIGHT("TWILIGHT", "暮光渐变", 0xFFF97316.toInt()),
     CUSTOM("CUSTOM", "自定义色", 0xFF38BDF8.toInt());
 
     companion object {
@@ -68,13 +81,37 @@ data class CapsuleSkinPalette(
 /**
  * 胶囊完整视觉外观配置。
  */
+/** 胶囊按键填充方式：实心（原版）/ 描边 / 柔和。描边与柔和统一压深色衬底，任意皮肤上图标 ≥3:1。 */
+enum class CapsuleButtonStyle(val prefValue: String, val label: String) {
+    FILL("FILL", "实心"),
+    OUTLINE("OUTLINE", "描边"),
+    SOFT("SOFT", "柔和");
+
+    companion object {
+        fun fromPref(value: String?): CapsuleButtonStyle =
+            entries.firstOrNull { it.prefValue == value } ?: FILL
+    }
+}
+
 data class CapsuleAppearance(
     val formStyle: CapsuleFormStyle = CapsuleFormStyle.CLASSIC_BUTTONS,
     val materialMode: CapsuleMaterialMode = CapsuleMaterialMode.SYSTEM_BLUR,
     val skinPreset: CapsuleSkinPreset = CapsuleSkinPreset.OBSIDIAN,
     val customTintColor: Int = CapsuleSkinPreset.CUSTOM.previewHex,
     val opacityPercent: Int = 100,
-    val blurActive: Boolean = false
+    val blurActive: Boolean = false,
+    val buttonStyle: CapsuleButtonStyle = CapsuleButtonStyle.FILL,
+    val showHead: Boolean = true,
+    val sizePreset: CapsuleSizePreset = CapsuleSizePreset.MEDIUM,
+    val cornerStyle: CapsuleCornerStyle = CapsuleCornerStyle.EDGE,
+    val edgeStyle: CapsuleEdgeStyle = CapsuleEdgeStyle.STD,
+    val shadowStyle: CapsuleShadowStyle = CapsuleShadowStyle.STD,
+    val animStyle: CapsuleAnimStyle = CapsuleAnimStyle.SLIDE,
+    val positionPreset: CapsulePositionPreset = CapsulePositionPreset.MID,
+    val blurRadiusDp: Int = 24,
+    val customColorA: Int = customTintColor,
+    val customColorB: Int = 0xFF0369A1.toInt(),
+    val customGlow: Int = 0xFFBAE6FD.toInt()
 ) {
     val clampedOpacityPercent: Int
         get() = opacityPercent.coerceIn(30, 100)
@@ -111,6 +148,7 @@ private object CapsuleSkinPaletteResolver {
                 CapsuleMaterialMode.LIQUID -> if (dark) Color.argb(48, 56, 189, 248) else Color.argb(56, 125, 211, 252)
                 CapsuleMaterialMode.FROSTED -> if (dark) Color.argb(24, 94, 234, 212) else Color.argb(28, 186, 230, 253)
                 CapsuleMaterialMode.SYSTEM_BLUR -> Color.TRANSPARENT
+                CapsuleMaterialMode.SOLID -> Color.TRANSPARENT
             }
             return CapsuleSkinPalette(
                 baseColors = neutralBase,
@@ -123,7 +161,7 @@ private object CapsuleSkinPaletteResolver {
             )
         }
 
-        val spec = accentSpecFor(appearance.skinPreset, appearance.customTintColor, dark)
+        val spec = accentSpecFor(appearance, dark)
         val ratio = if (dark) spec.darkBlend else spec.lightBlend
         val midAccent = ColorUtils.blendARGB(spec.primary, spec.secondary, 0.5f)
 
@@ -142,8 +180,19 @@ private object CapsuleSkinPaletteResolver {
             CapsuleMaterialMode.LIQUID -> if (dark) 62 else 66
             CapsuleMaterialMode.FROSTED -> if (dark) 34 else 38
             CapsuleMaterialMode.SYSTEM_BLUR -> if (dark) 30 else 28
+            CapsuleMaterialMode.SOLID -> 0
         }
-        val glowColor = ColorUtils.setAlphaComponent(spec.primary, glowAlpha)
+        val glowColor = if (appearance.skinPreset == CapsuleSkinPreset.CUSTOM) {
+            val customGlowAlpha = when (appearance.materialMode) {
+                CapsuleMaterialMode.LIQUID -> if (dark) 96 else 104
+                CapsuleMaterialMode.FROSTED -> if (dark) 52 else 58
+                CapsuleMaterialMode.SYSTEM_BLUR -> if (dark) 44 else 42
+                CapsuleMaterialMode.SOLID -> 0
+            }
+            ColorUtils.setAlphaComponent(appearance.customGlow, customGlowAlpha)
+        } else {
+            ColorUtils.setAlphaComponent(spec.primary, glowAlpha)
+        }
 
         val outerStrokeColor = ColorUtils.blendARGB(Color.WHITE, spec.primary, if (dark) 0.36f else 0.28f)
         val innerStrokeBase = ColorUtils.blendARGB(Color.WHITE, spec.secondary, 0.28f)
@@ -168,7 +217,8 @@ private object CapsuleSkinPaletteResolver {
         )
     }
 
-    private fun accentSpecFor(preset: CapsuleSkinPreset, customTintColor: Int, dark: Boolean): AccentSpec {
+    private fun accentSpecFor(appearance: CapsuleAppearance, dark: Boolean): AccentSpec {
+        val preset = appearance.skinPreset
         return when (preset) {
             CapsuleSkinPreset.AURORA -> AccentSpec(
                 primary = 0xFF0EA5E9.toInt(),
@@ -207,18 +257,106 @@ private object CapsuleSkinPaletteResolver {
 
             CapsuleSkinPreset.GLACIER -> AccentSpec(
                 primary = 0xFF60A5FA.toInt(),
-                secondary = 0xFFCBD5E1.toInt(),
+                secondary = 0xFF64748B.toInt(),
                 darkBlend = 0.20f,
                 lightBlend = 0.15f
             )
 
+            CapsuleSkinPreset.GRAPHITE -> AccentSpec(
+                primary = 0xFF71717A.toInt(),
+                secondary = 0xFF27272A.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.16f
+            )
+
+            CapsuleSkinPreset.OCEAN -> AccentSpec(
+                primary = 0xFF2563EB.toInt(),
+                secondary = 0xFF1E3A8A.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.16f
+            )
+
+            CapsuleSkinPreset.SUNSET -> AccentSpec(
+                primary = 0xFFFB7185.toInt(),
+                secondary = 0xFF9A3412.toInt(),
+                darkBlend = 0.22f,
+                lightBlend = 0.16f
+            )
+
+            CapsuleSkinPreset.LIME -> AccentSpec(
+                primary = 0xFF84CC16.toInt(),
+                secondary = 0xFF14532D.toInt(),
+                darkBlend = 0.20f,
+                lightBlend = 0.14f
+            )
+
+            CapsuleSkinPreset.ROSE -> AccentSpec(
+                primary = 0xFFBE123C.toInt(),
+                secondary = 0xFF4C0519.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.16f
+            )
+
+            CapsuleSkinPreset.MIDNIGHT -> AccentSpec(
+                primary = 0xFF4F46E5.toInt(),
+                secondary = 0xFF0F172A.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.17f
+            )
+
+            CapsuleSkinPreset.MINT -> AccentSpec(
+                primary = 0xFF2DD4BF.toInt(),
+                secondary = 0xFF0F766E.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.17f
+            )
+
+            CapsuleSkinPreset.PEACH -> AccentSpec(
+                primary = 0xFFFDA4AF.toInt(),
+                secondary = 0xFFEA580C.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.17f
+            )
+
+            CapsuleSkinPreset.LAVENDER -> AccentSpec(
+                primary = 0xFFA78BFA.toInt(),
+                secondary = 0xFF6D28D9.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.17f
+            )
+
+            CapsuleSkinPreset.MOCHA -> AccentSpec(
+                primary = 0xFFA16207.toInt(),
+                secondary = 0xFF451A03.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.17f
+            )
+
+            CapsuleSkinPreset.CRIMSON -> AccentSpec(
+                primary = 0xFFEF4444.toInt(),
+                secondary = 0xFF7F1D1D.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.17f
+            )
+
+            CapsuleSkinPreset.FOREST -> AccentSpec(
+                primary = 0xFF16A34A.toInt(),
+                secondary = 0xFF052E16.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.17f
+            )
+
+            CapsuleSkinPreset.TWILIGHT -> AccentSpec(
+                primary = 0xFFF97316.toInt(),
+                secondary = 0xFF7C3AED.toInt(),
+                darkBlend = 0.24f,
+                lightBlend = 0.17f
+            )
+
             CapsuleSkinPreset.CUSTOM -> {
-                val primary = ColorUtils.setAlphaComponent(customTintColor, 255)
-                val secondary = ColorUtils.blendARGB(
-                    primary,
-                    if (dark) Color.rgb(15, 23, 42) else Color.rgb(241, 245, 249),
-                    0.24f
-                )
+                // 自定义三色：主色 A + 辅色 B 线性渐变，glow 独立用于内发光
+                val primary = ColorUtils.setAlphaComponent(appearance.customColorA, 255)
+                val secondary = ColorUtils.setAlphaComponent(appearance.customColorB, 255)
                 AccentSpec(
                     primary = primary,
                     secondary = secondary,
@@ -265,6 +403,15 @@ private object CapsuleSkinPaletteResolver {
                     intArrayOf(Color.parseColor("#A61C1C1E"), Color.parseColor("#7A2C2C2E"), Color.parseColor("#A61C1C1E"))
                 } else {
                     intArrayOf(Color.parseColor("#B8FFFFFF"), Color.parseColor("#9ADFF1FF"), Color.parseColor("#B3EEF7FF"))
+                }
+            }
+
+            // 纯色：不依赖系统模糊，不透明渐变，低端机 / 关闭模糊时与预览一致
+            CapsuleMaterialMode.SOLID -> {
+                if (dark) {
+                    intArrayOf(Color.parseColor("#FF1B1E26"), Color.parseColor("#FF262B36"), Color.parseColor("#FF1B1E26"))
+                } else {
+                    intArrayOf(Color.parseColor("#FFFFFFFF"), Color.parseColor("#FFEEF2F8"), Color.parseColor("#FFF7F9FC"))
                 }
             }
         }

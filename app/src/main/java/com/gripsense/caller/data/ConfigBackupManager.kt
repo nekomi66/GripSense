@@ -58,11 +58,25 @@ object ConfigBackupManager {
             put("palmYOffsetDp", prefs.palmYOffsetDp)
             put("followFingerInDemo", prefs.followFingerInDemo)
             put("handModelModeName", prefs.handModelModeName)
+            put("uiStyleName", prefs.uiStyleName)
             put("materialModeName", prefs.materialModeName)
             put("capsuleFormStyle", prefs.capsuleFormStyle.prefValue)
             put("capsuleSkinPreset", prefs.capsuleSkinPreset.prefValue)
             put("capsuleCustomTintColor", prefs.capsuleCustomTintColor)
             put("capsuleOpacityPercent", prefs.capsuleOpacityPercent)
+            put("capsuleButtonStyleName", prefs.capsuleButtonStyleName)
+            put("capsuleShowHead", prefs.capsuleShowHead)
+            put("landscapeHideCapsule", prefs.landscapeHideCapsule)
+            put("capsuleSizeName", prefs.capsuleSizeName)
+            put("capsuleCornerName", prefs.capsuleCornerName)
+            put("capsuleEdgeName", prefs.capsuleEdgeName)
+            put("capsuleShadowName", prefs.capsuleShadowName)
+            put("capsuleAnimName", prefs.capsuleAnimName)
+            put("capsulePositionName", prefs.capsulePositionName)
+            put("capsuleBlurRadiusDp", prefs.capsuleBlurRadiusDp)
+            put("capsuleCustomColorA", prefs.capsuleCustomColorA)
+            put("capsuleCustomColorB", prefs.capsuleCustomColorB)
+            put("capsuleCustomGlow", prefs.capsuleCustomGlow)
             put("responseSensitivity", prefs.responseSensitivity)
             put("alwaysOnSensorEnabled", prefs.alwaysOnSensorEnabled)
             put("privacyRedactEnabled", prefs.privacyRedactEnabled)
@@ -136,7 +150,11 @@ object ConfigBackupManager {
                 restoredCount++
             }
             if (settingsObj.has("handModelModeName") && !settingsObj.isNull("handModelModeName")) {
-                prefs.handModelModeName = settingsObj.optString("handModelModeName", "BLEND")
+                prefs.handModelModeName = settingsObj.optString("handModelModeName", "LING_SEQ")
+                restoredCount++
+            }
+            if (settingsObj.has("uiStyleName") && !settingsObj.isNull("uiStyleName")) {
+                prefs.uiStyleName = settingsObj.optString("uiStyleName", "original")
                 restoredCount++
             }
             if (settingsObj.has("materialModeName") && !settingsObj.isNull("materialModeName")) {
@@ -157,6 +175,58 @@ object ConfigBackupManager {
             }
             if (settingsObj.has("capsuleOpacityPercent")) {
                 prefs.capsuleOpacityPercent = settingsObj.optInt("capsuleOpacityPercent", 100)
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleButtonStyleName") && !settingsObj.isNull("capsuleButtonStyleName")) {
+                prefs.capsuleButtonStyleName = settingsObj.optString("capsuleButtonStyleName", "FILL")
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleShowHead")) {
+                prefs.capsuleShowHead = settingsObj.optBoolean("capsuleShowHead", true)
+                restoredCount++
+            }
+            if (settingsObj.has("landscapeHideCapsule")) {
+                prefs.landscapeHideCapsule = settingsObj.optBoolean("landscapeHideCapsule", false)
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleSizeName") && !settingsObj.isNull("capsuleSizeName")) {
+                prefs.capsuleSizeName = settingsObj.optString("capsuleSizeName", "M")
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleCornerName") && !settingsObj.isNull("capsuleCornerName")) {
+                prefs.capsuleCornerName = settingsObj.optString("capsuleCornerName", "EDGE")
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleEdgeName") && !settingsObj.isNull("capsuleEdgeName")) {
+                prefs.capsuleEdgeName = settingsObj.optString("capsuleEdgeName", "STD")
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleShadowName") && !settingsObj.isNull("capsuleShadowName")) {
+                prefs.capsuleShadowName = settingsObj.optString("capsuleShadowName", "STD")
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleAnimName") && !settingsObj.isNull("capsuleAnimName")) {
+                prefs.capsuleAnimName = settingsObj.optString("capsuleAnimName", "SLIDE")
+                restoredCount++
+            }
+            if (settingsObj.has("capsulePositionName") && !settingsObj.isNull("capsulePositionName")) {
+                prefs.capsulePositionName = settingsObj.optString("capsulePositionName", "MID")
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleBlurRadiusDp")) {
+                prefs.capsuleBlurRadiusDp = settingsObj.optInt("capsuleBlurRadiusDp", 24)
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleCustomColorA")) {
+                prefs.capsuleCustomColorA = settingsObj.optInt("capsuleCustomColorA", 0xFF38BDF8.toInt())
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleCustomColorB")) {
+                prefs.capsuleCustomColorB = settingsObj.optInt("capsuleCustomColorB", 0xFF0369A1.toInt())
+                restoredCount++
+            }
+            if (settingsObj.has("capsuleCustomGlow")) {
+                prefs.capsuleCustomGlow = settingsObj.optInt("capsuleCustomGlow", 0xFFBAE6FD.toInt())
                 restoredCount++
             }
             if (settingsObj.has("responseSensitivity")) {

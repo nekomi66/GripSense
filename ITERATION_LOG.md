@@ -74,3 +74,32 @@
   窗口generation防旧回调删新窗、ongoing分类统一accept含fallback。
 - 00:17 v31 Kimi Flash三轮max(共59952 tokens)后台不判左右：键盘缓存TTL1600ms+探针TTL3200ms
   stop/ERR清缓存、查询超时清inFlight、冷启动900ms后重评初始侧纠正、看门狗重启融合循环。
+- 2027-01-01 灵序模型接入 + 双界面风格改造（本次会话）：
+  - 接入灵序模型（LingSeq，生产权重 `assets/hand_model/ling_seq/ling_seq_model.bin` 51,900 B，12,484 参数）；
+    新增 `LingSeqModel.kt`（纯 Kotlin 零依赖推理 + 镜像对称约束）与 `LingSeqModelRegistry.kt`，
+    `BundledModelAssetsLoader` 在 App 主进程和 Shizuku UserService 进程独立加载；
+    `TouchFeatureExtractor.submitSegment` 直接以原始 (xNorm, yNorm) 打分，未就绪回退经典模型。
+  - 默认模型改为 `LING_SEQ`（HandModelModeRegistry 与 PrefsRepository 默认 + 老用户一次性迁移）；
+    界面分段选择器三档：灵序模型 / 混合模式（灵序 0.7 + 经典 0.3）/ 经典模型；个人校准模板优先级保持不变。
+  - 界面风格支持一键切换「风格 1」（默认）与「风格 2」：`UiStyle` 主题 Token 属性机制，
+    设置页新增「界面设计风格」选择卡，首页右上角新增「切换风格 2 / 切换风格 1」快捷按钮，切换后 recreate 保持当前页。
+    界面所有用户可见文案不含任何第三方品牌或系统名称字样；不打包第三方字体、不使用第三方 Logo。
+  - 动效：页面切换采用 cubic-bezier(0.22, 1, 0.36, 1) PathInterpolator（260ms / 150ms），
+    系统减弱动效开启（`ValueAnimator.areAnimatorsEnabled() == false`）时禁用位移仅做极短透明度变化。
+  - 验证：JDK 17 + Android SDK 36 下 `./gradlew testDebugUnitTest assembleDebug --rerun-tasks` BUILD SUCCESSFUL，
+    91 项 JVM 单元测试全部通过（含新增 `LingSeqModelTest` 5 项），实际编译生成 `app/build/outputs/apk/debug/app-debug.apk`。
+- 2027-01-01 回退默认界面为原风格 + 灵序模型主导权重 + 个人训练数据导出（本次会话）：
+  - 用户反馈新界面不如原界面好看：默认主题恢复为原外观（100% 还原原字号字重、14dp 按钮圆角、分组标题、灵动岛、
+    18dp 边距、原底部导航与白底滑块分段器），移除首页新增的图标方块与快捷切换大按钮；「界面风格」选择卡保留在设置页顶部，
+    默认选中「原风格」，可一键切到「新风格」，界面文案无任何第三方品牌字样。
+  - 模型不准排查：发现灵序模型分原先只进 segModelAcc（权重 1.9），被位置合成通道（liveX/clickX/meanX/startX 加权 1.35）稀释。
+    现改为灵序模式下「模型证据自适应权重」：纯点击/无轨迹分时保持原位置权重不变（保证点按响应），
+    一旦产生灵序轨迹分则平滑压低位置偏置权重让灵序模型主导；并在 computeLiveMicroScore 中增加灵序实时微窗打分（约 110ms 节流），
+    使手指滑动途中模型即参与判断。
+  - 新增个人训练数据采集与导出：纯 Kotlin 核心 `PersonalTraceRecorder`（按 slot 跟踪、首点绑定标签、抬手/换指/400ms 超时结算、
+    过滤小抖动与超长抽稀、停止采集不丢尾部轨迹）与 JSONL/CSV 序列化（经 Python json/csv 交叉验证可解析）；
+    AIDL 新增 `exchangeTrainingData`（编号 25）支持从 Shizuku UserService 排空全局轨迹样本；
+    主进程 `PersonalTrainingManager` 统一写 App 私有目录 JSONL 持久化、支持改标签/删除/清空、SAF 免权限导出 JSONL 与 CSV。
+    实验页新增「个人训练数据」卡片（左手/右手标签分段、开始/停止、状态与计数、最近样本改标签/删除、导出 JSONL/CSV、清空确认弹窗）。
+  - 验证：`./gradlew testDebugUnitTest assembleDebug --rerun-tasks` BUILD SUCCESSFUL，95 项 JVM 单元测试全部通过
+    （含新增 `PersonalTraceRecorderTest` 4 项与 `LingSeqModelTest` 5 项），APK 重新打包完成。

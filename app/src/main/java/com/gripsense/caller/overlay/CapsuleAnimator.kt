@@ -3,6 +3,7 @@ package com.gripsense.caller.overlay
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.animation.OvershootInterpolator
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -13,8 +14,12 @@ import androidx.dynamicanimation.animation.SpringForce
  * - 屏外滑出隐藏
  * - 左右换手“屏外绕行”：先向当前侧屏外滑出，再切换重力到对侧屏外滑入，绝不横穿屏幕
  * - 外滑手势松手回弹
+ *
+ * 入场/收起动效支持用户切换：滑入（默认弹簧）/ 淡入 / 缩放 / 无。
  */
 class CapsuleAnimator {
+
+    var animStyle: CapsuleAnimStyle = CapsuleAnimStyle.SLIDE
 
     private val handler = Handler(Looper.getMainLooper())
     private var currentAnim: SpringAnimation? = null
@@ -45,21 +50,52 @@ class CapsuleAnimator {
 
     fun slideIn(view: View, startOffsetX: Float) {
         cancelAll()
-        view.translationX = startOffsetX
-        val anim = buildSpring(view, 0f, 720f, 0.86f)
-        currentAnim = anim
-        anim.start()
+        // 统一复位残留状态：淡出/缩放动画被打断时（如淡出中途再次弹出）alpha 或 scale 可能停在中间值
+        view.animate().cancel()
+        view.alpha = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
+        when (animStyle) {
+            CapsuleAnimStyle.SLIDE -> {
+                view.translationX = startOffsetX
+                val anim = buildSpring(view, 0f, 720f, 0.86f)
+                currentAnim = anim
+                anim.start()
+            }
+
+            CapsuleAnimStyle.FADE -> {
+                view.translationX = 0f
+                view.alpha = 0f
+                view.animate().alpha(1f).setDuration(200L).start()
+            }
+
+            CapsuleAnimStyle.ZOOM -> {
+                view.translationX = 0f
+                view.alpha = 0f
+                view.scaleX = 0.86f
+                view.scaleY = 0.86f
+                view.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(240L)
+                    .setInterpolator(OvershootInterpolator(1.1f))
+                    .start()
+            }
+
+            CapsuleAnimStyle.NONE -> {
+                view.translationX = 0f
+            }
+        }
     }
 
     fun slideToVisible(view: View) {
-        cancelAll()
-        val anim = buildSpring(view, 0f, 720f, 0.86f)
-        currentAnim = anim
-        anim.start()
+        slideIn(view, 0f)
     }
 
     fun slideOut(view: View, targetOffsetX: Float, onFinished: () -> Unit) {
         cancelAll()
+        view.animate().cancel()
         val gen = generation
         var finished = false
         val finishOnce: () -> Unit = {
@@ -71,33 +107,64 @@ class CapsuleAnimator {
                 onFinished()
             }
         }
-        val anim = buildSpring(view, targetOffsetX, 760f, 0.92f)
-        anim.addEndListener(object : DynamicAnimation.OnAnimationEndListener {
-            override fun onAnimationEnd(
-                animation: DynamicAnimation<*>,
-                canceled: Boolean,
-                value: Float,
-                velocity: Float
-            ) {
-                if (!canceled) finishOnce()
-            }
-        })
-        currentAnim = anim
-        anim.start()
 
-        val timeout = Runnable {
-            if (!finished && gen == generation) {
-                currentAnim?.cancel()
-                finishOnce()
+        fun scheduleTimeout(delayMs: Long) {
+            val timeout = Runnable {
+                if (!finished && gen == generation) {
+                    currentAnim?.cancel()
+                    finishOnce()
+                }
             }
+            timeoutRunnable = timeout
+            handler.postDelayed(timeout, delayMs)
         }
-        timeoutRunnable = timeout
-        handler.postDelayed(timeout, 300L)
+
+        when (animStyle) {
+            CapsuleAnimStyle.SLIDE -> {
+                val anim = buildSpring(view, targetOffsetX, 760f, 0.92f)
+                anim.addEndListener(object : DynamicAnimation.OnAnimationEndListener {
+                    override fun onAnimationEnd(
+                        animation: DynamicAnimation<*>,
+                        canceled: Boolean,
+                        value: Float,
+                        velocity: Float
+                    ) {
+                        if (!canceled) finishOnce()
+                    }
+                })
+                currentAnim = anim
+                anim.start()
+                scheduleTimeout(300L)
+            }
+
+            CapsuleAnimStyle.FADE -> {
+                view.animate()
+                    .alpha(0f)
+                    .setDuration(150L)
+                    .withEndAction { finishOnce() }
+                    .start()
+                scheduleTimeout(260L)
+            }
+
+            CapsuleAnimStyle.ZOOM -> {
+                view.animate()
+                    .alpha(0f)
+                    .scaleX(0.9f)
+                    .scaleY(0.9f)
+                    .setDuration(160L)
+                    .withEndAction { finishOnce() }
+                    .start()
+                scheduleTimeout(280L)
+            }
+
+            CapsuleAnimStyle.NONE -> finishOnce()
+        }
     }
 
     /**
      * 屏外绕行切边：先滑出旧侧屏外 -> 回调内切换窗口 gravity 到新侧并给出新侧屏外起点 -> 弹簧滑入到 0。
      * 两段合计典型耗时约 160–210ms，换手跟手干脆利落。
+     * 非滑入动效（淡入/缩放/无）下直接换边并按对应方式呈现。
      */
     fun switchAroundSide(
         view: View,
@@ -106,7 +173,38 @@ class CapsuleAnimator {
         onDone: () -> Unit
     ) {
         cancelAll()
+        view.animate().cancel()
         val gen = generation
+
+        if (animStyle != CapsuleAnimStyle.SLIDE) {
+            onSwapGravityAndPrepare()
+            if (gen != generation) return
+            if (animStyle == CapsuleAnimStyle.NONE) {
+                view.translationX = 0f
+                view.alpha = 1f
+                view.scaleX = 1f
+                view.scaleY = 1f
+                onDone()
+                return
+            }
+            view.translationX = 0f
+            val propertyAnim = view.animate().setDuration(200L)
+            if (animStyle == CapsuleAnimStyle.FADE) {
+                view.alpha = 0f
+                view.scaleX = 1f
+                view.scaleY = 1f
+                propertyAnim.alpha(1f)
+            } else {
+                view.alpha = 0f
+                view.scaleX = 0.86f
+                view.scaleY = 0.86f
+                propertyAnim.alpha(1f).scaleX(1f).scaleY(1f)
+            }
+            propertyAnim.withEndAction {
+                if (gen == generation) onDone()
+            }.start()
+            return
+        }
 
         fun startSecondHalf() {
             if (gen != generation) return

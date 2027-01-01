@@ -23,7 +23,7 @@
             android:id="@+id/tvSwitchTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="@color/text_primary"
+            android:textColor="?attr/gsTextPrimary"
             android:textSize="16sp" />
 
         <TextView
@@ -32,7 +32,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:lineSpacingMultiplier="1.15"
-            android:textColor="@color/text_secondary"
+            android:textColor="?attr/gsTextSecondary"
             android:textSize="13sp" />
     </LinearLayout>
 

@@ -14,9 +14,9 @@ import android.view.View
 import com.gripsense.caller.util.ScreenMetricsUtil
 
 /**
- * 左右手跟手测试板（Apple HIG + MD3 融合版）：
+ * 左右手跟手测试板：
  * - 修复旧版 onTouchEvent 吞掉长按事件、导致长按重置标定完全失效及 ScrollView 抢占拖动的问题；
- * - 左半区（Apple Blue）/ 右半区（Apple Green）柔和分区，点按立即在该侧指尖高度弹出胶囊；
+ * - 左半区（蓝色）/ 右半区（绿色）柔和分区，点按立即在该侧指尖高度弹出胶囊；
  * - 按住左右滑动实时驱动触控融合切边，长按 500ms 触发重置坐标与重力自学习。
  */
 class TouchTestPadView @JvmOverloads constructor(
@@ -66,11 +66,18 @@ class TouchTestPadView @JvmOverloads constructor(
         canvas.save()
         canvas.clipPath(path)
 
-        // 柔和的 Apple + MD3 莫兰迪双色底
+        // 柔和的左右分侧底色（原风格沿用历史 RGB，新风格走主题 Token）
+        val fresh = com.gripsense.caller.ui.UiStyle.isFresh(context)
         paint.style = Paint.Style.FILL
-        paint.color = if (dark) Color.rgb(24, 34, 48) else Color.rgb(233, 243, 255)
+        paint.color = when {
+            fresh -> if (dark) Color.rgb(20, 40, 63) else Color.rgb(232, 243, 255)
+            else -> if (dark) Color.rgb(24, 34, 48) else Color.rgb(233, 243, 255)
+        }
         canvas.drawRect(0f, 0f, w / 2f, h, paint)
-        paint.color = if (dark) Color.rgb(22, 42, 30) else Color.rgb(232, 249, 237)
+        paint.color = when {
+            fresh -> if (dark) Color.rgb(19, 59, 52) else Color.rgb(221, 246, 240)
+            else -> if (dark) Color.rgb(22, 42, 30) else Color.rgb(232, 249, 237)
+        }
         canvas.drawRect(w / 2f, 0f, w, h, paint)
 
         // 中轴虚线分隔
@@ -102,7 +109,11 @@ class TouchTestPadView @JvmOverloads constructor(
 
         // 实时触点光环 + 高度准星
         if (dotX >= 0f) {
-            val c = if (dotX < w / 2f) Color.rgb(0, 122, 255) else Color.rgb(52, 199, 89)
+            val c = if (fresh) {
+                if (dotX < w / 2f) com.gripsense.caller.ui.UiStyle.color(context, com.gripsense.caller.R.attr.gsAccent) else com.gripsense.caller.ui.UiStyle.color(context, com.gripsense.caller.R.attr.gsGreen)
+            } else {
+                if (dotX < w / 2f) Color.rgb(0, 122, 255) else Color.rgb(52, 199, 89)
+            }
             paint.color = Color.argb(55, Color.red(c), Color.green(c), Color.blue(c))
             canvas.drawLine(0f, dotY, w, dotY, paint)
             canvas.drawCircle(dotX, dotY, 18f * dp, paint)

@@ -50,6 +50,9 @@ import com.gripsense.caller.cloud.ReleaseUpdate
 import com.gripsense.caller.cloud.UpdateInstaller
 import com.gripsense.caller.data.PrefsRepository
 import com.gripsense.caller.engine.HandModelMode
+import com.gripsense.caller.ui.UiStyle
+import com.gripsense.caller.data.PersonalTrainingManager
+import com.gripsense.caller.engine.RawTouchPoint
 import com.gripsense.caller.debug.CallSimulator
 import com.gripsense.caller.debug.GripVisualizerView
 import com.gripsense.caller.overlay.CapsuleMaterialMode
@@ -67,9 +70,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Apple HIG + Material Design 3 融合风格主界面：
+ * Material Design 3 风格主界面：
  * - 实时握姿与握持位置可视化（GripVisualizerView）
- * - MD3 MaterialCardView / MaterialButton / MaterialSwitch / Slider + Apple 分组卡片留白与语义色
+ * - MD3 MaterialCardView / MaterialButton / MaterialSwitch / Slider
  */
 class MainActivity : AppCompatActivity() {
 
@@ -115,6 +118,22 @@ class MainActivity : AppCompatActivity() {
     private var telemetrySwitch: MaterialSwitch? = null
     private var alwaysOnSensorSwitch: MaterialSwitch? = null
     private var autoUpdateSwitch: MaterialSwitch? = null
+    private var capsuleShowHeadSwitch: MaterialSwitch? = null
+    private val capsuleOptionRefreshers = mutableListOf<() -> Unit>()
+    private var currentSettingsSubIndex: Int = -1
+    private val settingsSubPageIds = intArrayOf(
+        R.id.subSettingsCapsule, R.id.subSettingsSensor, R.id.subSettingsInteraction,
+        R.id.subSettingsPermissions, R.id.subSettingsShizuku, R.id.subSettingsUpdates,
+        R.id.subSettingsBackup, R.id.subSettingsStyle, R.id.subSettingsAbout
+    )
+    private val settingsSubTitles = arrayOf(
+        "来电胶囊", "识别与传感", "交互与避让", "权限与环境自检",
+        "Shizuku 特权增强", "更新与公告", "配置存档", "界面风格", "关于智感握姿"
+    )
+    private val settingsHomeListIds = intArrayOf(
+        R.id.settingsHomeCapsuleList, R.id.settingsHomeSystemList, R.id.settingsHomeDataList,
+        R.id.settingsHomeUiList, R.id.settingsHomeAboutList
+    )
     private var lastRenderedShizukuState: ShizukuManager.ConnectionState? = null
     private val runtimePermRequestedOnce = mutableSetOf<String>()
 
@@ -157,6 +176,42 @@ class MainActivity : AppCompatActivity() {
 
     private val backupIoExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
         Thread(r, "gripsense-cfg-ui-io").apply { isDaemon = true }
+    }
+
+    private val exportTrainJsonlLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val uri = res.data?.data
+        if (uri != null) {
+            PersonalTrainingManager.exportToUri(this, uri, "jsonl") { ok, count ->
+                Toast.makeText(
+                    this,
+                    if (ok) "已导出 $count 条个人训练样本（JSONL）" else "导出失败，请重试或换个保存位置",
+                    Toast.LENGTH_SHORT
+                ).show()
+                refreshTrainingDataUi()
+            }
+        }
+    }
+
+    private val exportTrainCsvLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val uri = res.data?.data
+        if (uri != null) {
+            PersonalTrainingManager.exportToUri(this, uri, "csv") { ok, count ->
+                Toast.makeText(
+                    this,
+                    if (ok) "已导出 $count 条个人训练样本（CSV，每点一行）" else "导出失败，请重试或换个保存位置",
+                    Toast.LENGTH_SHORT
+                ).show()
+                refreshTrainingDataUi()
+            }
+        }
+    }
+
+    private val trainDataListener: () -> Unit = {
+        runOnUiThread { refreshTrainingDataUi() }
     }
 
     private val exportConfigLauncher = registerForActivityResult(
@@ -257,6 +312,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        UiStyle.applyTheme(this)
         super.onCreate(savedInstanceState)
         setupEdgeToEdge()
         setContentView(R.layout.activity_main)
@@ -476,44 +532,87 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnLearnLeftGrip).setOnClickListener { startQuickGripLearn(HandSide.LEFT) }
         findViewById<Button>(R.id.btnLearnRightGrip).setOnClickListener { startQuickGripLearn(HandSide.RIGHT) }
 
+        setupUiStyleSelector()
+        applyUiStyleVisuals()
         setupMaterialSegment()
         setupSkinSelector()
         setupCustomColorPicker()
         setupCapsuleFormSegment()
+        setupCapsuleExtras()
+        setupCapsuleModifiers()
         setupModelSegment()
         setupAlwaysOnSensorSwitch()
         setupSimSceneList()
         setupLabSwitches()
+        setupTrainingDataCard()
         setupSettingsSwitches()
         setupSliders()
         setupBlacklistEditor()
+        setupSettingsHome()
         setupWindowInsets()
     }
 
     private fun setupCapsuleFormSegment() {
+        val formPairs = listOf(
+            R.id.segFormClassic to com.gripsense.caller.overlay.CapsuleFormStyle.CLASSIC_BUTTONS,
+            R.id.segFormSwipe to com.gripsense.caller.overlay.CapsuleFormStyle.SWIPE_VERTICAL,
+            R.id.segFormBubble to com.gripsense.caller.overlay.CapsuleFormStyle.BUBBLE_SLIM,
+            R.id.segFormHorizontal to com.gripsense.caller.overlay.CapsuleFormStyle.HORIZONTAL_BAR,
+            R.id.segFormMini to com.gripsense.caller.overlay.CapsuleFormStyle.MINI_FLOATING,
+            R.id.segFormTrio to com.gripsense.caller.overlay.CapsuleFormStyle.TRIO,
+            R.id.segFormPuck to com.gripsense.caller.overlay.CapsuleFormStyle.PUCK,
+            R.id.segFormRibbon to com.gripsense.caller.overlay.CapsuleFormStyle.RIBBON,
+            R.id.segFormCard to com.gripsense.caller.overlay.CapsuleFormStyle.CARD,
+            R.id.segFormWave to com.gripsense.caller.overlay.CapsuleFormStyle.WAVE
+        )
+        for ((id, style) in formPairs) {
+            findViewById<TextView>(id).setOnClickListener { v ->
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                selectCapsuleForm(style)
+            }
+        }
         updateCapsuleFormSelection()
-        findViewById<TextView>(R.id.segFormClassic).setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.CLASSIC_BUTTONS)
-        }
-        findViewById<TextView>(R.id.segFormSwipe).setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.SWIPE_VERTICAL)
-        }
-        findViewById<TextView>(R.id.segFormBubble).setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.BUBBLE_SLIM)
-        }
-        findViewById<TextView>(R.id.segFormHorizontal).setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.HORIZONTAL_BAR)
-        }
-        findViewById<TextView>(R.id.segFormMini).setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            selectCapsuleForm(com.gripsense.caller.overlay.CapsuleFormStyle.MINI_FLOATING)
-        }
         findViewById<View>(R.id.btnPreviewCapsuleForm).setOnClickListener {
             triggerSimulatedCall(SimScene.STRANGER_NUMBER)
+        }
+    }
+
+    /** 按键填充方式（实心 / 描边 / 柔和）与「显示来电信息」开关：即时生效并刷新悬浮胶囊。 */
+    private fun setupCapsuleExtras() {
+        val btnPairs = listOf(
+            R.id.segBtnFill to "FILL",
+            R.id.segBtnOutline to "OUTLINE",
+            R.id.segBtnSoft to "SOFT"
+        )
+        for ((id, value) in btnPairs) {
+            findViewById<TextView>(id).setOnClickListener { v ->
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                prefs.capsuleButtonStyleName = value
+                CallRuntime.refreshOverlayVisuals()
+                updateCapsuleExtrasSelection()
+            }
+        }
+        capsuleShowHeadSwitch = findViewById(R.id.switchShowHead)
+        findViewById<View>(R.id.rowShowHead).setOnClickListener {
+            capsuleShowHeadSwitch?.takeIf { sw -> sw.isEnabled }?.toggle()
+        }
+        styleSwitch(capsuleShowHeadSwitch!!)
+        capsuleShowHeadSwitch!!.isChecked = prefs.capsuleShowHead
+        capsuleShowHeadSwitch!!.setOnCheckedChangeListener { _, checked ->
+            prefs.capsuleShowHead = checked
+            CallRuntime.refreshOverlayVisuals()
+        }
+        updateCapsuleExtrasSelection()
+        updateCapsuleFormSelection()
+    }
+
+    private fun updateCapsuleExtrasSelection() {
+        val current = com.gripsense.caller.overlay.CapsuleButtonStyle.fromPref(prefs.capsuleButtonStyleName)
+        UiStyle.styleSegmentButton(findViewById(R.id.segBtnFill), current == com.gripsense.caller.overlay.CapsuleButtonStyle.FILL)
+        UiStyle.styleSegmentButton(findViewById(R.id.segBtnOutline), current == com.gripsense.caller.overlay.CapsuleButtonStyle.OUTLINE)
+        UiStyle.styleSegmentButton(findViewById(R.id.segBtnSoft), current == com.gripsense.caller.overlay.CapsuleButtonStyle.SOFT)
+        capsuleShowHeadSwitch?.let { sw ->
+            if (sw.isChecked != prefs.capsuleShowHead) sw.isChecked = prefs.capsuleShowHead
         }
     }
 
@@ -521,6 +620,95 @@ class MainActivity : AppCompatActivity() {
         prefs.capsuleFormStyle = style
         CallRuntime.refreshOverlayVisuals()
         updateCapsuleFormSelection()
+    }
+
+    /** 外观微调（尺寸 / 圆角 / 高光边框 / 投影 / 滑入动效 / 纵向位置 / 自定义三色）：改动即时作用于悬浮胶囊。 */
+    private fun setupCapsuleModifiers() {
+        capsuleOptionRefreshers.clear()
+        capsuleOptionRefreshers += bindCapsuleOptionRow(
+            listOf(R.id.segSizeXS to "XS", R.id.segSizeS to "S", R.id.segSizeM to "M", R.id.segSizeL to "L", R.id.segSizeXL to "XL"),
+            { prefs.capsuleSizeName },
+            { prefs.capsuleSizeName = it }
+        )
+        capsuleOptionRefreshers += bindCapsuleOptionRow(
+            listOf(R.id.segCornerEdge to "EDGE", R.id.segCornerSquare to "SQUARE", R.id.segCornerRound to "ROUND", R.id.segCornerSoft to "SOFT", R.id.segCornerPill to "PILL"),
+            { prefs.capsuleCornerName },
+            { prefs.capsuleCornerName = it }
+        )
+        capsuleOptionRefreshers += bindCapsuleOptionRow(
+            listOf(R.id.segEdgeOff to "OFF", R.id.segEdgeStd to "STD", R.id.segEdgeStrong to "STRONG"),
+            { prefs.capsuleEdgeName },
+            { prefs.capsuleEdgeName = it }
+        )
+        capsuleOptionRefreshers += bindCapsuleOptionRow(
+            listOf(R.id.segShadowOff to "OFF", R.id.segShadowStd to "STD", R.id.segShadowStrong to "STRONG"),
+            { prefs.capsuleShadowName },
+            { prefs.capsuleShadowName = it }
+        )
+        capsuleOptionRefreshers += bindCapsuleOptionRow(
+            listOf(
+                R.id.segAnimSlide to "SLIDE",
+                R.id.segAnimFade to "FADE",
+                R.id.segAnimZoom to "ZOOM",
+                R.id.segAnimNone to "NONE"
+            ),
+            { prefs.capsuleAnimName },
+            { prefs.capsuleAnimName = it }
+        )
+        capsuleOptionRefreshers += bindCapsuleOptionRow(
+            listOf(R.id.segPosMid to "MID", R.id.segPosHigh to "HIGH", R.id.segPosLow to "LOW"),
+            { prefs.capsulePositionName },
+            { prefs.capsulePositionName = it }
+        )
+
+        findViewById<View>(R.id.btnCustomColorA).setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            pickCustomCapsuleColor("自定义主色 A", prefs.capsuleCustomColorA) { prefs.capsuleCustomColorA = it }
+        }
+        findViewById<View>(R.id.btnCustomColorB).setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            pickCustomCapsuleColor("自定义辅色 B", prefs.capsuleCustomColorB) { prefs.capsuleCustomColorB = it }
+        }
+        findViewById<View>(R.id.btnCustomColorGlow).setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            pickCustomCapsuleColor("自定义内发光色", prefs.capsuleCustomGlow) { prefs.capsuleCustomGlow = it }
+        }
+    }
+
+    /** 绑定一排等宽分段按钮：点击写偏好 → 刷新悬浮胶囊 → 更新选中态；返回刷新函数供配置恢复时复用。 */
+    private fun bindCapsuleOptionRow(
+        options: List<Pair<Int, String>>,
+        current: () -> String,
+        onSelect: (String) -> Unit
+    ): () -> Unit {
+        val views = options.map { (id, value) -> findViewById<TextView>(id) to value }
+        fun refresh() {
+            val cur = current()
+            for ((tv, value) in views) {
+                UiStyle.styleSegmentButton(tv, value == cur)
+            }
+        }
+        for ((tv, value) in views) {
+            tv.setOnClickListener { v ->
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onSelect(value)
+                CallRuntime.refreshOverlayVisuals()
+                refresh()
+            }
+        }
+        refresh()
+        return { refresh() }
+    }
+
+    /** 自定义三色任一通道：选色后切到「自定义」皮肤并刷新色板与悬浮胶囊。 */
+    private fun pickCustomCapsuleColor(title: String, initialColor: Int, apply: (Int) -> Unit) {
+        showCustomHexColorDialog(title, initialColor) { color ->
+            apply(color)
+            prefs.capsuleSkinPreset = CapsuleSkinPreset.CUSTOM
+            CallRuntime.refreshOverlayVisuals()
+            renderSkinChips()
+            renderCustomColorSwatches()
+        }
     }
 
     private fun updateCapsuleFormSelection() {
@@ -531,28 +719,32 @@ class MainActivity : AppCompatActivity() {
             R.id.segFormSwipe to com.gripsense.caller.overlay.CapsuleFormStyle.SWIPE_VERTICAL,
             R.id.segFormBubble to com.gripsense.caller.overlay.CapsuleFormStyle.BUBBLE_SLIM,
             R.id.segFormHorizontal to com.gripsense.caller.overlay.CapsuleFormStyle.HORIZONTAL_BAR,
-            R.id.segFormMini to com.gripsense.caller.overlay.CapsuleFormStyle.MINI_FLOATING
+            R.id.segFormMini to com.gripsense.caller.overlay.CapsuleFormStyle.MINI_FLOATING,
+            R.id.segFormTrio to com.gripsense.caller.overlay.CapsuleFormStyle.TRIO,
+            R.id.segFormPuck to com.gripsense.caller.overlay.CapsuleFormStyle.PUCK,
+            R.id.segFormRibbon to com.gripsense.caller.overlay.CapsuleFormStyle.RIBBON,
+            R.id.segFormCard to com.gripsense.caller.overlay.CapsuleFormStyle.CARD,
+            R.id.segFormWave to com.gripsense.caller.overlay.CapsuleFormStyle.WAVE
         )
         for ((id, style) in pairs) {
             val tv = findViewById<TextView>(id)
             val selected = style == current
-            if (selected) {
-                val bg = GradientDrawable()
-                bg.shape = GradientDrawable.RECTANGLE
-                bg.cornerRadius = 7 * dp
-                bg.setColor(ContextCompat.getColor(this, R.color.segment_selected))
-                tv.background = bg
-                tv.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-                tv.setTypeface(null, android.graphics.Typeface.BOLD)
-                tv.elevation = 2 * dp
-            } else {
-                tv.background = null
-                tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-                tv.setTypeface(null, android.graphics.Typeface.NORMAL)
-                tv.elevation = 0f
-            }
+            UiStyle.styleSegmentButton(tv, selected)
         }
         tvCapsuleFormDesc.text = current.description
+
+        // 「显示来电信息」只对含来电文字的形态有效：上下滑动 / 双段侧条置灰并说明（对齐原型规则）
+        val hasHead = current != com.gripsense.caller.overlay.CapsuleFormStyle.SWIPE_VERTICAL &&
+            current != com.gripsense.caller.overlay.CapsuleFormStyle.RIBBON
+        val rowShowHead = findViewById<View>(R.id.rowShowHead)
+        rowShowHead.isEnabled = hasHead
+        rowShowHead.alpha = if (hasHead) 1f else 0.48f
+        capsuleShowHeadSwitch?.isEnabled = hasHead
+        findViewById<TextView>(R.id.tvShowHeadSubtitle).text = if (hasHead) {
+            "姓名、号码与副标题；关闭后只保留头像与按键"
+        } else {
+            "当前形态不含来电文字，换一个形态后生效"
+        }
     }
 
     private fun setupMaterialSegment() {
@@ -569,6 +761,10 @@ class MainActivity : AppCompatActivity() {
             it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             selectMaterial(CapsuleMaterialMode.LIQUID)
         }
+        findViewById<TextView>(R.id.segMatSolid).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            selectMaterial(CapsuleMaterialMode.SOLID)
+        }
     }
 
     private fun selectMaterial(mode: CapsuleMaterialMode) {
@@ -584,47 +780,85 @@ class MainActivity : AppCompatActivity() {
         val pairs = listOf(
             R.id.segMatSystem to CapsuleMaterialMode.SYSTEM_BLUR,
             R.id.segMatFrosted to CapsuleMaterialMode.FROSTED,
-            R.id.segMatLiquid to CapsuleMaterialMode.LIQUID
+            R.id.segMatLiquid to CapsuleMaterialMode.LIQUID,
+            R.id.segMatSolid to CapsuleMaterialMode.SOLID
         )
         for ((id, mode) in pairs) {
             val tv = findViewById<TextView>(id)
             val selected = mode == current
-            if (selected) {
-                val bg = GradientDrawable()
-                bg.shape = GradientDrawable.RECTANGLE
-                bg.cornerRadius = 7 * dp
-                bg.setColor(ContextCompat.getColor(this, R.color.segment_selected))
-                tv.background = bg
-                tv.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-                tv.setTypeface(null, android.graphics.Typeface.BOLD)
-                tv.elevation = 2 * dp
-            } else {
-                tv.background = null
-                tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-                tv.setTypeface(null, android.graphics.Typeface.NORMAL)
-                tv.elevation = 0f
-            }
+            UiStyle.styleSegmentButton(tv, selected)
         }
         tvMaterialDesc.text = when (current) {
             CapsuleMaterialMode.SYSTEM_BLUR -> "原生毛玻璃：Android 12+ 开启系统实时模糊；低版本自动降级为精绘磨砂质感。"
             CapsuleMaterialMode.FROSTED -> "经典磨砂：细腻雾面颗粒噪点 + 柔光顶带 + 多层折射渐变，通透清晰。"
             CapsuleMaterialMode.LIQUID -> "液态玻璃：纯净折射底 + 双层棱线高光 + 入场/触摸时流动的镜面光泽。"
+            CapsuleMaterialMode.SOLID -> "纯色：不依赖系统模糊的纯色渐变，最省电，低端机或系统关闭模糊时与预览一致。"
         }
     }
 
     private fun setupSkinSelector() {
+        renderBundleChips()
         renderSkinChips()
+    }
+
+    private data class SkinBundle(
+        val name: String, val skin: CapsuleSkinPreset, val material: String,
+        val corner: String, val edge: String, val shadow: String, val button: String
+    )
+
+    private val skinBundles = listOf(
+        SkinBundle("樱花糖果", CapsuleSkinPreset.SAKURA, "LIQUID", "PILL", "STRONG", "STD", "SOFT"),
+        SkinBundle("暗夜霓虹", CapsuleSkinPreset.CYBER_NEON, "FROSTED", "SOFT", "STRONG", "STRONG", "FILL"),
+        SkinBundle("极简白瓷", CapsuleSkinPreset.OBSIDIAN, "SOLID", "SQUARE", "OFF", "STD", "OUTLINE"),
+        SkinBundle("深海琉璃", CapsuleSkinPreset.OCEAN, "LIQUID", "ROUND", "STD", "STRONG", "FILL")
+    )
+
+    /** 一键套装：同时设定配色 / 材质 / 圆角 / 边框 / 投影 / 按键样式。 */
+    private fun renderBundleChips() {
+        val box = findViewById<LinearLayout>(R.id.skinBundleContainer) ?: return
+        box.removeAllViews()
+        val stroke = UiStyle.color(this, R.attr.gsAccent)
+        val text = UiStyle.color(this, R.attr.gsAccent)
+        for ((idx, b) in skinBundles.withIndex()) {
+            val chip = TextView(this).apply {
+                this.text = b.name
+                textSize = 12.5f
+                setTextColor(text)
+                setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { if (idx > 0) marginStart = dp(8f) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(999f).toFloat()
+                    setColor(Color.TRANSPARENT)
+                    setStroke(maxOf(1, dp(1f)), stroke)
+                }
+                setOnClickListener { v ->
+                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    prefs.capsuleSkinPreset = b.skin
+                    prefs.materialModeName = b.material
+                    prefs.capsuleCornerName = b.corner
+                    prefs.capsuleEdgeName = b.edge
+                    prefs.capsuleShadowName = b.shadow
+                    prefs.capsuleButtonStyleName = b.button
+                    CallRuntime.refreshAllRuntimeSettings()
+                    refreshUiAfterConfigRestore()
+                    Toast.makeText(this@MainActivity, "已应用套装「${b.name}」", Toast.LENGTH_SHORT).show()
+                }
+            }
+            box.addView(chip)
+        }
     }
 
     private fun renderSkinChips() {
         skinChipContainer.removeAllViews()
         val current = prefs.capsuleSkinPreset
-        val selectedBg = ContextCompat.getColor(this, R.color.apple_blue_container)
-        val selectedStroke = ContextCompat.getColor(this, R.color.apple_blue)
-        val selectedText = ContextCompat.getColor(this, R.color.apple_blue_on_container)
-        val normalBg = ContextCompat.getColor(this, R.color.surface_container)
-        val normalStroke = ContextCompat.getColor(this, R.color.hairline)
-        val normalText = ContextCompat.getColor(this, R.color.text_primary)
+        val selectedBg = UiStyle.color(this, R.attr.gsAccentSoft)
+        val selectedStroke = UiStyle.color(this, R.attr.gsAccent)
+        val selectedText = UiStyle.color(this, R.attr.gsAccent)
+        val normalBg = UiStyle.color(this, R.attr.gsSurface)
+        val normalStroke = UiStyle.color(this, R.attr.gsHairline)
+        val normalText = UiStyle.color(this, R.attr.gsTextPrimary)
 
         for ((idx, preset) in CapsuleSkinPreset.entries.withIndex()) {
             val selected = preset == current
@@ -691,22 +925,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderCustomColorSwatches() {
         customColorSwatchContainer.removeAllViews()
-        val swatches = intArrayOf(
-            0xFF007AFF.toInt(),
-            0xFF5856D6.toInt(),
-            0xFFAF52DE.toInt(),
-            0xFFFF2D55.toInt(),
-            0xFFFF3B30.toInt(),
-            0xFFFF9500.toInt(),
-            0xFFFFCC00.toInt(),
-            0xFF34C759.toInt(),
-            0xFF00C7BE.toInt(),
-            0xFF1C1C1E.toInt()
-        )
+        val swatches = com.gripsense.caller.ui.ColorPaletteDialog.PRESETS.copyOfRange(0, 12)
         val isCustom = prefs.capsuleSkinPreset == CapsuleSkinPreset.CUSTOM
         val currentRgb = prefs.capsuleCustomTintColor and 0x00FFFFFF
-        val ringColor = ContextCompat.getColor(this, R.color.apple_blue)
-        val subtleBorder = ContextCompat.getColor(this, R.color.hairline)
+        val ringColor = UiStyle.color(this, R.attr.gsAccent)
+        val subtleBorder = UiStyle.color(this, R.attr.gsHairline)
 
         for ((idx, color) in swatches.withIndex()) {
             val selected = isCustom && ((color and 0x00FFFFFF) == currentRgb)
@@ -739,38 +962,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCustomHexColorDialog() {
-        val currentHex = String.format(Locale.US, "#%06X", 0xFFFFFF and prefs.capsuleCustomTintColor)
-        val input = EditText(this).apply {
-            hint = "如 #3B82F6 或 #FF6B9D"
-            setText(currentHex)
-            setSelection(text.length)
-            setSingleLine(true)
-            setPadding(dp(18f), dp(14f), dp(18f), dp(14f))
+        showCustomHexColorDialog("自定义胶囊主题色", prefs.capsuleCustomTintColor) { color ->
+            prefs.capsuleCustomTintColor = color
+            prefs.capsuleSkinPreset = CapsuleSkinPreset.CUSTOM
+            CallRuntime.refreshOverlayVisuals()
+            renderSkinChips()
+            renderCustomColorSwatches()
         }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20f), dp(8f), dp(20f), dp(4f))
-            addView(input)
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("自定义胶囊主题色（HEX）")
-            .setMessage("输入 6 位十六进制颜色值，确认后自动切换为「自定义」皮肤并实时生效。")
-            .setView(container)
-            .setPositiveButton("应用") { _, _ ->
-                val raw = input.text.toString().trim().removePrefix("#")
-                if (!raw.matches(Regex("^[0-9a-fA-F]{6}$"))) {
-                    Toast.makeText(this, "颜色格式无效，请输入如 #3B82F6 的 6 位 HEX 值", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                val parsed = Color.parseColor("#$raw")
-                prefs.capsuleCustomTintColor = parsed
-                prefs.capsuleSkinPreset = CapsuleSkinPreset.CUSTOM
-                CallRuntime.refreshOverlayVisuals()
-                renderSkinChips()
-                renderCustomColorSwatches()
-            }
-            .setNegativeButton("取消", null)
-            .show()
+    }
+
+    private fun showCustomHexColorDialog(title: String, initialColor: Int, onApply: (Int) -> Unit) {
+        com.gripsense.caller.ui.ColorPaletteDialog.show(this, title, initialColor, onApply)
     }
 
     private fun setupAlwaysOnSensorSwitch() {
@@ -785,15 +987,243 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun feedPersonalTrainingTouch(ev: MotionEvent) {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat().coerceAtLeast(1f)
+        val h = dm.heightPixels.toFloat().coerceAtLeast(1f)
+        if (ev.actionMasked == MotionEvent.ACTION_CANCEL || ev.actionMasked == MotionEvent.ACTION_UP) {
+            PersonalTrainingManager.onUiTouchPoints(emptyList(), android.os.SystemClock.elapsedRealtime(), w, h)
+            return
+        }
+        if (ev.actionMasked != MotionEvent.ACTION_DOWN && ev.actionMasked != MotionEvent.ACTION_MOVE &&
+            ev.actionMasked != MotionEvent.ACTION_POINTER_DOWN && ev.actionMasked != MotionEvent.ACTION_POINTER_UP
+        ) return
+        val offX = ev.rawX - ev.getX(0)
+        val offY = ev.rawY - ev.getY(0)
+        val upIdx = if (ev.actionMasked == MotionEvent.ACTION_POINTER_UP) ev.actionIndex else -1
+        val list = ArrayList<RawTouchPoint>(ev.pointerCount)
+        for (i in 0 until ev.pointerCount) {
+            if (i == upIdx) continue
+            val pid = ev.getPointerId(i)
+            val x = ((ev.getX(i) + offX) / w).coerceIn(0f, 1f)
+            val y = ((ev.getY(i) + offY) / h).coerceIn(0f, 1f)
+            val major = (ev.getSize(i).coerceAtLeast(0.02f) * 350f).toInt().coerceIn(4, 80)
+            list.add(RawTouchPoint(pid % 16, pid + 1, x, y, major, 0))
+        }
+        PersonalTrainingManager.onUiTouchPoints(list, android.os.SystemClock.elapsedRealtime(), w, h)
+    }
+
+    private fun setupTrainingDataCard() {
+        findViewById<TextView>(R.id.segTrainLabelLeft).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            prefs.trainingCaptureLabel = "left"
+            refreshTrainingDataUi()
+        }
+        findViewById<TextView>(R.id.segTrainLabelRight).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            prefs.trainingCaptureLabel = "right"
+            refreshTrainingDataUi()
+        }
+        findViewById<View>(R.id.btnToggleTrainCapture).setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            val next = !prefs.trainingCaptureEnabled
+            prefs.trainingCaptureEnabled = next
+            if (next) {
+                ShizukuManager.ensureTouchMonitorRunningForTraining()
+                Toast.makeText(this, "已开始采集（标签：${if (prefs.trainingCaptureLabel == "left") "左手" else "右手"}）。采完一批记得先切标签或停止再换手。", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "已停止采集，数据已保存在本机，可直接导出", Toast.LENGTH_SHORT).show()
+            }
+            refreshTrainingDataUi()
+        }
+        findViewById<View>(R.id.btnExportTrainJsonl).setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_TITLE, PersonalTrainingManager.defaultExportFileName("jsonl"))
+            }
+            try {
+                exportTrainJsonlLauncher.launch(intent)
+            } catch (_: Throwable) {
+                Toast.makeText(this, "当前系统文件管理器不支持保存文件", Toast.LENGTH_SHORT).show()
+            }
+        }
+        findViewById<View>(R.id.btnExportTrainCsv).setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/csv"
+                putExtra(Intent.EXTRA_TITLE, PersonalTrainingManager.defaultExportFileName("csv"))
+            }
+            try {
+                exportTrainCsvLauncher.launch(intent)
+            } catch (_: Throwable) {
+                Toast.makeText(this, "当前系统文件管理器不支持保存文件", Toast.LENGTH_SHORT).show()
+            }
+        }
+        findViewById<View>(R.id.btnSendTrainData)?.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            sendTrainDataByEmail()
+        }
+        findViewById<View>(R.id.btnClearTrainData).setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("清空全部个人训练数据？")
+                .setMessage("将删除已采集的全部样本及本机存档，此操作不可恢复。建议先导出备份。")
+                .setPositiveButton("全部删除") { _, _ ->
+                    PersonalTrainingManager.clearAll()
+                    Toast.makeText(this, "个人训练数据已清空", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        refreshTrainingDataUi()
+    }
+
+    private fun refreshTrainingDataUi() {
+        if (!::prefs.isInitialized) return
+        val statusTv = findViewById<TextView>(R.id.tvTrainCaptureStatus) ?: return
+        val hintTv = findViewById<TextView>(R.id.tvTrainChannelHint) ?: return
+        val btnToggle = findViewById<com.google.android.material.button.MaterialButton>(R.id.btnToggleTrainCapture) ?: return
+        val segL = findViewById<TextView>(R.id.segTrainLabelLeft)
+        val segR = findViewById<TextView>(R.id.segTrainLabelRight)
+        UiStyle.styleSegmentButton(segL, prefs.trainingCaptureLabel == "left")
+        UiStyle.styleSegmentButton(segR, prefs.trainingCaptureLabel == "right")
+
+        val (total, lCount, rCount) = PersonalTrainingManager.summaryCounts()
+        val enabled = prefs.trainingCaptureEnabled
+        val labelText = if (prefs.trainingCaptureLabel == "left") "左手" else "右手"
+        statusTv.text = if (enabled) {
+            "● 正在采集（当前标签：$labelText）\n已存样本：左手 $lCount 条 · 右手 $rCount 条（共 $total 条）"
+        } else {
+            "未在采集 · 已存样本：左手 $lCount 条 · 右手 $rCount 条（共 $total 条）"
+        }
+        statusTv.setTextColor(
+            if (enabled) UiStyle.color(this, R.attr.gsAccent) else UiStyle.color(this, R.attr.gsTextPrimary)
+        )
+        btnToggle.text = if (enabled) "停止采集" else "开始采集"
+        hintTv.text = when {
+            enabled && PersonalTrainingManager.activeChannel == "shizuku_global" ->
+                "正在通过全局触控流记录：回到桌面或其他 App 滑动屏幕也会记录。当前轨迹标签为「$labelText」，换手前请先点上方切换标签或点停止。"
+            enabled ->
+                "全局触控流未连接，当前在本 App 内采集：请直接用「$labelText」在本页面空白处或列表上自然滑动。想跨 App 全局采集可先连接 Shizuku。"
+            else -> "提示：小位移抖动与极短触点会自动过滤；建议左右手各采集 30–80 条自然滑动，导出后发给我即可做个性化微调。"
+        }
+
+        val container = findViewById<LinearLayout>(R.id.trainSampleListContainer) ?: return
+        container.removeAllViews()
+        val dp = resources.displayMetrics.density
+        val recent = PersonalTrainingManager.recentSamples(8)
+        if (recent.isEmpty()) {
+            val emptyTv = TextView(this)
+            emptyTv.text = "（暂无样本）"
+            emptyTv.textSize = 12f
+            emptyTv.setTextColor(UiStyle.color(this, R.attr.gsTextSecondary))
+            emptyTv.setPadding(0, (6 * dp).toInt(), 0, (6 * dp).toInt())
+            container.addView(emptyTv)
+            return
+        }
+        for (s in recent) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+
+            val info = TextView(this)
+            info.text = "${if (s.label == "left") "左" else "右"}手 · ${s.nPoints}点 · ${"%.2f".format(s.durationMs / 1000f)}s"
+            info.textSize = 12.5f
+            info.setTextColor(UiStyle.color(this, R.attr.gsTextPrimary))
+            val lpInfo = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            row.addView(info, lpInfo)
+
+            fun smallBtn(label: String, onClick: () -> Unit): TextView {
+                val tv = TextView(this)
+                tv.text = label
+                tv.textSize = 12.5f
+                tv.setTextColor(UiStyle.color(this, R.attr.gsAccent))
+                tv.setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+                tv.minWidth = (36 * dp).toInt()
+                tv.minHeight = (36 * dp).toInt()
+                tv.gravity = Gravity.CENTER
+                tv.isClickable = true
+                tv.isFocusable = true
+                tv.setOnClickListener { onClick() }
+                return tv
+            }
+            row.addView(smallBtn("左") { PersonalTrainingManager.relabel(s.sampleId, "left") })
+            row.addView(smallBtn("右") { PersonalTrainingManager.relabel(s.sampleId, "right") })
+            row.addView(smallBtn("删") { PersonalTrainingManager.deleteSample(s.sampleId) })
+            container.addView(row)
+        }
+    }
+
+    private fun setupUiStyleSelector() {
+        updateUiStyleSegmentSelection()
+        // segStyle1 = 原风格（默认），segStyle2 = 新风格
+        findViewById<TextView>(R.id.segStyle1).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            selectUiStyle(UiStyle.ORIGINAL)
+        }
+        findViewById<TextView>(R.id.segStyle2).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            selectUiStyle(UiStyle.FRESH)
+        }
+    }
+
+    private fun selectUiStyle(styleName: String) {
+        if (prefs.uiStyleName == styleName) return
+        prefs.uiStyleName = styleName
+        recreate()
+    }
+
+    private fun updateUiStyleSegmentSelection() {
+        val isOriginal = prefs.uiStyleName != UiStyle.FRESH
+        UiStyle.styleSegmentButton(findViewById(R.id.segStyle1), isOriginal)
+        UiStyle.styleSegmentButton(findViewById(R.id.segStyle2), !isOriginal)
+    }
+
+    private fun applyUiStyleVisuals() {
+        updateUiStyleSegmentSelection()
+        applyBottomBarStyle()
+    }
+
+    private fun applyBottomBarStyle() {
+        val fresh = prefs.uiStyleName == UiStyle.FRESH
+        val dp = resources.displayMetrics.density
+        val lp = bottomNav.layoutParams as LinearLayout.LayoutParams
+        if (fresh) {
+            bottomBar.setBackgroundColor(Color.TRANSPARENT)
+            bottomNav.background = ContextCompat.getDrawable(this, R.drawable.bg_bottom_nav_pill)
+            bottomNav.backgroundTintList = null
+            bottomNav.elevation = 4f * dp
+            lp.leftMargin = (16 * dp).toInt()
+            lp.rightMargin = (16 * dp).toInt()
+            lp.topMargin = (8 * dp).toInt()
+            lp.bottomMargin = (8 * dp).toInt()
+            findViewById<View>(R.id.bottomBarDivider).visibility = View.GONE
+        } else {
+            bottomBar.setBackgroundColor(UiStyle.color(this, R.attr.gsCardBg))
+            bottomNav.setBackgroundColor(UiStyle.color(this, R.attr.gsCardBg))
+            bottomNav.elevation = 0f
+            lp.leftMargin = 0
+            lp.rightMargin = 0
+            lp.topMargin = 0
+            lp.bottomMargin = 0
+            findViewById<View>(R.id.bottomBarDivider).visibility = View.VISIBLE
+        }
+        bottomNav.layoutParams = lp
+        bottomBar.requestLayout()
+    }
+
     private fun setupModelSegment() {
         updateModelSegmentSelection()
+        findViewById<TextView>(R.id.segModelNew).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            selectModel(HandModelMode.LING_SEQ)
+        }
         findViewById<TextView>(R.id.segModelBlend).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             selectModel(HandModelMode.BLEND)
-        }
-        findViewById<TextView>(R.id.segModelNew).setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            selectModel(HandModelMode.NEW_LR)
         }
         findViewById<TextView>(R.id.segModelClassic).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -813,47 +1243,35 @@ class MainActivity : AppCompatActivity() {
         val current = HandModelMode.fromName(prefs.handModelModeName)
         val dp = resources.displayMetrics.density
         val pairs = listOf(
+            R.id.segModelNew to HandModelMode.LING_SEQ,
             R.id.segModelBlend to HandModelMode.BLEND,
-            R.id.segModelNew to HandModelMode.NEW_LR,
             R.id.segModelClassic to HandModelMode.CLASSIC
         )
         for ((id, mode) in pairs) {
             val tv = findViewById<TextView>(id)
-            if (mode == current) {
-                val bg = GradientDrawable()
-                bg.shape = GradientDrawable.RECTANGLE
-                bg.cornerRadius = 7 * dp
-                bg.setColor(ContextCompat.getColor(this, R.color.segment_selected))
-                tv.background = bg
-                tv.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-                tv.setTypeface(null, android.graphics.Typeface.BOLD)
-                tv.elevation = 2 * dp
-            } else {
-                tv.background = null
-                tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-                tv.setTypeface(null, android.graphics.Typeface.NORMAL)
-                tv.elevation = 0f
-            }
+            UiStyle.styleSegmentButton(tv, mode == current)
         }
         tvModelDesc.text = when (current) {
+            HandModelMode.LING_SEQ ->
+                "灵序模型（默认推荐）：真正基于时序序列与物理几何的轻量网络（12,484 参数），内置镜像对称不偏科；未见用户单段准确率 91.91%，全量分组验证用户级 97.74%。"
             HandModelMode.BLEND ->
-                "混合（推荐）：经典内置模型与新训练模型按 65/35 共同投票，兼顾两者长处。"
-            HandModelMode.NEW_LR ->
-                "新训练模型：PeerJ CS-487 数据全量重训的逻辑回归，按用户分组验证单轨迹 89.7%、多轨迹聚合 96.2%，左手识别更均衡。"
+                "混合模式：灵序时序模型与经典内置模型按 70/30 共同投票，兼顾时序几何与经典样本近邻。"
             HandModelMode.CLASSIC ->
-                "经典模型：之前的内置数据集模型（kNN + 位置基逻辑回归 + 概率表），即 v9 修复版的触控判定。"
-        } + " 个人校准模板在三种模式下优先级不变。"
+                "经典模型：之前的内置数据集模型（kNN + 位置基逻辑回归 + 概率表），用于对比或回退。"
+            HandModelMode.NEW_LR ->
+                "灵序模型（默认推荐）：已自动升级到新版时序几何模型。"
+        } + " 个人校准模板优先级不变。"
     }
 
     private fun setupSimSceneList() {
         data class SceneRow(val scene: SimScene, val iconRes: Int, val title: String, val desc: String, val tint: Int)
 
         val rows = listOf(
-            SceneRow(SimScene.LONG_NAME, R.drawable.ic_person_24, "已存长姓名", "跑马灯 + 微缩圆头像 · 由当前握姿决定弹出侧与高度", ContextCompat.getColor(this, R.color.apple_blue)),
+            SceneRow(SimScene.LONG_NAME, R.drawable.ic_person_24, "已存长姓名", "跑马灯 + 微缩圆头像 · 由当前握姿决定弹出侧与高度", UiStyle.color(this, R.attr.gsAccent)),
             SceneRow(SimScene.STRANGER_NUMBER, R.drawable.ic_call_24, "陌生 11 位长号", "微缩分段数字 + 归属地/骚扰提示", ContextCompat.getColor(this, R.color.apple_orange)),
-            SceneRow(SimScene.WECHAT_VIDEO, R.drawable.ic_videocam_24, "【实验功能】微信视频/语音来电", "实验功能（默认关闭 · 需在设置中手动开启）· 摄像机接听图标 + 「视频」高亮", ContextCompat.getColor(this, R.color.apple_green)),
+            SceneRow(SimScene.WECHAT_VIDEO, R.drawable.ic_videocam_24, "【实验功能】微信视频/语音来电", "实验功能（默认关闭 · 需在设置中手动开启）· 摄像机接听图标 + 「视频」高亮", UiStyle.color(this, R.attr.gsGreen)),
             SceneRow(SimScene.WECHAT_CLONE, R.drawable.ic_groups_24, "【实验功能】分身微信来电", "实验功能（默认关闭 · 需在设置中手动开启）· 双开识别 · 橙色分身角标", ContextCompat.getColor(this, R.color.apple_purple)),
-            SceneRow(SimScene.EAR_PICKUP_PANEL, R.drawable.ic_speaker_24, "贴耳拿离二次面板", "免提/静音/挂断三键模式预览", ContextCompat.getColor(this, R.color.status_info))
+            SceneRow(SimScene.EAR_PICKUP_PANEL, R.drawable.ic_speaker_24, "贴耳拿离二次面板", "免提/静音/挂断三键模式预览", UiStyle.color(this, R.attr.gsAccent))
         )
 
         val inflater = LayoutInflater.from(this)
@@ -888,7 +1306,7 @@ class MainActivity : AppCompatActivity() {
                 marginStart = (resources.displayMetrics.density * marginStartDp).toInt()
                 marginEnd = (resources.displayMetrics.density * 20f).toInt()
             }
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.hairline))
+            setBackgroundColor(UiStyle.color(this@MainActivity, R.attr.gsHairline))
             alpha = 0.45f
         }
         parent.addView(d)
@@ -968,6 +1386,10 @@ class MainActivity : AppCompatActivity() {
             SettingSpec("avoid", "相机/游戏自动避让", "真实来电遇到相机/游戏/投屏时静默避让", prefs.autoAvoidCameraGame) {
                 prefs.autoAvoidCameraGame = it
             },
+            SettingSpec("landscapeHide", "横屏时不显示胶囊", "转为横屏时不弹出，转回竖屏后恢复", prefs.landscapeHideCapsule) {
+                prefs.landscapeHideCapsule = it
+                CallRuntime.refreshOverlayVisuals()
+            },
             SettingSpec(
                 "voipWechat",
                 "实验功能 · 微信语音/视频来电联动",
@@ -1026,9 +1448,11 @@ class MainActivity : AppCompatActivity() {
     private fun refreshUiAfterConfigRestore() {
         updateMaterialSegmentSelection()
         updateCapsuleFormSelection()
+        updateCapsuleExtrasSelection()
         updateModelSegmentSelection()
         renderSkinChips()
         renderCustomColorSwatches()
+        for (refresh in capsuleOptionRefreshers) refresh()
         alwaysOnSensorSwitch?.let { sw ->
             if (sw.isChecked != prefs.alwaysOnSensorEnabled) {
                 sw.isChecked = prefs.alwaysOnSensorEnabled
@@ -1041,6 +1465,7 @@ class MainActivity : AppCompatActivity() {
         refreshPermissionCards()
         syncAutoUpdateUi()
         refreshUpdateStatus()
+        refreshSettingsHomeSummaries()
         scheduleNextAutoUpdateCheck()
     }
 
@@ -1106,10 +1531,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun styleSwitch(sw: MaterialSwitch) {
-        val green = ContextCompat.getColor(this, R.color.apple_green)
-        val grayTrack = ContextCompat.getColor(this, R.color.surface_container_highest)
+        val onColor = UiStyle.color(this, R.attr.gsSwitchOn)
+        val grayTrack = UiStyle.color(this, R.attr.gsSwitchTrack)
         val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        sw.trackTintList = ColorStateList(states, intArrayOf(green, grayTrack))
+        sw.trackTintList = ColorStateList(states, intArrayOf(onColor, grayTrack))
         sw.thumbTintList = ColorStateList.valueOf(Color.WHITE)
         sw.trackDecorationTintList = ColorStateList.valueOf(Color.TRANSPARENT)
     }
@@ -1118,17 +1543,20 @@ class MainActivity : AppCompatActivity() {
         val sliderEdge = findViewById<Slider>(R.id.seekEdgeInset)
         val sliderPalm = findViewById<Slider>(R.id.seekPalmOffset)
         val sliderOpacity = findViewById<Slider>(R.id.seekCapsuleOpacity)
+        val sliderBlur = findViewById<Slider>(R.id.seekBlurRadius)
         val sliderSensitivity = findViewById<Slider>(R.id.seekSensitivity)
 
         suppressSliderCallback = true
         sliderEdge.value = prefs.edgeSafeInsetDp.toFloat().coerceIn(0f, 6f)
         sliderPalm.value = prefs.palmYOffsetDp.toFloat().coerceIn(40f, 60f)
         sliderOpacity.value = prefs.capsuleOpacityPercent.toFloat().coerceIn(30f, 100f)
+        sliderBlur.value = prefs.capsuleBlurRadiusDp.toFloat().coerceIn(0f, 30f)
         sliderSensitivity.value = prefs.responseSensitivity.toFloat().coerceIn(0f, 100f)
         suppressSliderCallback = false
         updateEdgeLabel(sliderEdge.value.roundToInt())
         updatePalmLabel(sliderPalm.value.roundToInt())
         updateCapsuleOpacityLabel(sliderOpacity.value.roundToInt())
+        updateCapsuleBlurLabel(sliderBlur.value.roundToInt())
         updateSensitivityLabel(sliderSensitivity.value.roundToInt())
     }
 
@@ -1136,6 +1564,7 @@ class MainActivity : AppCompatActivity() {
         val sliderEdge = findViewById<Slider>(R.id.seekEdgeInset)
         val sliderPalm = findViewById<Slider>(R.id.seekPalmOffset)
         val sliderOpacity = findViewById<Slider>(R.id.seekCapsuleOpacity)
+        val sliderBlur = findViewById<Slider>(R.id.seekBlurRadius)
         val sliderSensitivity = findViewById<Slider>(R.id.seekSensitivity)
 
         syncSlidersFromPrefs()
@@ -1160,6 +1589,14 @@ class MainActivity : AppCompatActivity() {
             updateCapsuleOpacityLabel(v)
             if (suppressSliderCallback || !fromUser) return@addOnChangeListener
             prefs.capsuleOpacityPercent = v
+            CallRuntime.refreshOverlayVisuals()
+        }
+
+        sliderBlur.addOnChangeListener { _, value, fromUser ->
+            val v = value.roundToInt()
+            updateCapsuleBlurLabel(v)
+            if (suppressSliderCallback || !fromUser) return@addOnChangeListener
+            prefs.capsuleBlurRadiusDp = v
             CallRuntime.refreshOverlayVisuals()
         }
 
@@ -1278,11 +1715,11 @@ class MainActivity : AppCompatActivity() {
         val cbSystem = android.widget.CheckBox(this).apply {
             text = "显示系统应用"
             textSize = 12.5f
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            setTextColor(UiStyle.color(this@MainActivity, R.attr.gsTextSecondary))
         }
         val tvCount = TextView(this).apply {
             textSize = 12f
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.apple_blue))
+            setTextColor(UiStyle.color(this@MainActivity, R.attr.gsAccent))
         }
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1311,14 +1748,14 @@ class MainActivity : AppCompatActivity() {
                         addView(TextView(this@MainActivity).apply {
                             id = android.R.id.text1
                             textSize = 14f
-                            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                            setTextColor(UiStyle.color(this@MainActivity, R.attr.gsTextPrimary))
                             maxLines = 1
                             ellipsize = android.text.TextUtils.TruncateAt.END
                         })
                         addView(TextView(this@MainActivity).apply {
                             id = android.R.id.text2
                             textSize = 11.5f
-                            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                            setTextColor(UiStyle.color(this@MainActivity, R.attr.gsTextSecondary))
                             maxLines = 1
                             ellipsize = android.text.TextUtils.TruncateAt.END
                         })
@@ -1446,7 +1883,7 @@ class MainActivity : AppCompatActivity() {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(10f).toFloat()
-                    setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_container_highest))
+                    setColor(UiStyle.color(this@MainActivity, R.attr.gsSurface))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1461,7 +1898,7 @@ class MainActivity : AppCompatActivity() {
                 addView(TextView(this@MainActivity).apply {
                     text = appLabel
                     textSize = 13f
-                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    setTextColor(UiStyle.color(this@MainActivity, R.attr.gsTextPrimary))
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 })
@@ -1469,7 +1906,7 @@ class MainActivity : AppCompatActivity() {
                     addView(TextView(this@MainActivity).apply {
                         text = pkg
                         textSize = 11f
-                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                        setTextColor(UiStyle.color(this@MainActivity, R.attr.gsTextSecondary))
                         maxLines = 1
                         ellipsize = android.text.TextUtils.TruncateAt.END
                     })
@@ -1478,7 +1915,7 @@ class MainActivity : AppCompatActivity() {
             val removeBtn = TextView(this).apply {
                 text = "移除"
                 textSize = 12f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.apple_red))
+                setTextColor(UiStyle.color(this@MainActivity, R.attr.gsRed))
                 setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
                 setOnClickListener {
                     val next = prefs.blacklistPackages
@@ -1533,6 +1970,10 @@ class MainActivity : AppCompatActivity() {
         tvCapsuleOpacityLabel.text = "胶囊透明度：$v%"
     }
 
+    private fun updateCapsuleBlurLabel(v: Int) {
+        findViewById<TextView>(R.id.tvCapsuleBlurLabel).text = "毛玻璃模糊：${v}dp"
+    }
+
     private fun updateSensitivityLabel(v: Int) {
         val desc = when {
             v <= 33 -> "稳重防误切"
@@ -1580,10 +2021,10 @@ class MainActivity : AppCompatActivity() {
         val st = ShizukuManager.state
         val ready = ShizukuManager.isReady()
         val dotColor = when (st) {
-            ShizukuManager.ConnectionState.CONNECTED -> ContextCompat.getColor(this, R.color.apple_green)
+            ShizukuManager.ConnectionState.CONNECTED -> UiStyle.color(this, R.attr.gsGreen)
             ShizukuManager.ConnectionState.NEED_PERMISSION, ShizukuManager.ConnectionState.BINDING ->
                 ContextCompat.getColor(this, R.color.apple_orange)
-            else -> ContextCompat.getColor(this, R.color.text_secondary)
+            else -> UiStyle.color(this, R.attr.gsTextSecondary)
         }
         val dotBg = (dotShizukuSummary.background as? GradientDrawable) ?: GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -1639,6 +2080,10 @@ class MainActivity : AppCompatActivity() {
         ) {
             CallRuntime.onUiMotionTouch(this, ev, currentFocus is EditText)
         }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL,
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> feedPersonalTrainingTouch(ev)
+        }
         return super.dispatchTouchEvent(ev)
     }
 
@@ -1657,6 +2102,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        PersonalTrainingManager.removeListener(trainDataListener)
+        PersonalTrainingManager.addListener(trainDataListener)
+        refreshTrainingDataUi()
         OverlayEventBus.listener = { message -> tvSimStatus.text = message }
         OverlayEventBus.telemetryListener = { text -> tvLiveTelemetry.text = text }
         OverlayEventBus.gripStateListener = { state -> gripVisualizerView.updateState(state) }
@@ -1734,11 +2182,11 @@ class MainActivity : AppCompatActivity() {
             when (item.id) {
                 "blur" -> {
                     trailing.text = "切换 ›"
-                    trailing.setTextColor(ContextCompat.getColor(this, R.color.apple_blue))
+                    trailing.setTextColor(UiStyle.color(this, R.attr.gsAccent))
                 }
                 "shizuku" -> {
                     trailing.text = if (ShizukuManager.isReady()) "管理 ›" else "${item.actionLabel.ifEmpty { "连接" }} ›"
-                    trailing.setTextColor(if (ShizukuManager.isReady()) ContextCompat.getColor(this, R.color.text_secondary) else ContextCompat.getColor(this, R.color.apple_blue))
+                    trailing.setTextColor(if (ShizukuManager.isReady()) UiStyle.color(this, R.attr.gsTextSecondary) else UiStyle.color(this, R.attr.gsAccent))
                 }
                 else -> {
                     trailing.text = if (item.level == PermissionHealthChecker.LEVEL_OK) {
@@ -1752,7 +2200,7 @@ class MainActivity : AppCompatActivity() {
                         if (item.level == PermissionHealthChecker.LEVEL_OK) {
                             ContextCompat.getColor(this, R.color.status_ok)
                         } else {
-                            ContextCompat.getColor(this, R.color.apple_blue)
+                            UiStyle.color(this, R.attr.gsAccent)
                         }
                     )
                 }
@@ -1817,7 +2265,8 @@ class MainActivity : AppCompatActivity() {
                 val next = when (cur) {
                     CapsuleMaterialMode.SYSTEM_BLUR -> CapsuleMaterialMode.FROSTED
                     CapsuleMaterialMode.FROSTED -> CapsuleMaterialMode.LIQUID
-                    CapsuleMaterialMode.LIQUID -> CapsuleMaterialMode.SYSTEM_BLUR
+                    CapsuleMaterialMode.LIQUID -> CapsuleMaterialMode.SOLID
+                    CapsuleMaterialMode.SOLID -> CapsuleMaterialMode.SYSTEM_BLUR
                 }
                 selectMaterial(next)
                 Toast.makeText(this, "玻璃材质已切换为：${next.label}", Toast.LENGTH_SHORT).show()
@@ -1989,10 +2438,125 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
 
+    // ==================== 设置页：首页入口 + 子页导航（对齐原型 设置 › 子页） ====================
+
+    private fun setupSettingsHome() {
+        val capsuleList = findViewById<LinearLayout>(R.id.settingsHomeCapsuleList)
+        val systemList = findViewById<LinearLayout>(R.id.settingsHomeSystemList)
+        val dataList = findViewById<LinearLayout>(R.id.settingsHomeDataList)
+        val uiList = findViewById<LinearLayout>(R.id.settingsHomeUiList)
+        val aboutList = findViewById<LinearLayout>(R.id.settingsHomeAboutList)
+        addSettingsNavRow(capsuleList, 0)
+        addSettingsNavRow(capsuleList, 1)
+        addSettingsNavRow(capsuleList, 2)
+        addSettingsNavRow(systemList, 3)
+        addSettingsNavRow(systemList, 4)
+        addSettingsNavRow(dataList, 5)
+        addSettingsNavRow(dataList, 6)
+        addSettingsNavRow(uiList, 7)
+        addSettingsNavRow(aboutList, 8)
+        findViewById<View>(R.id.btnSettingsBack).setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            closeSettingsSubpage()
+        }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (lastShownPage == 3 && currentSettingsSubIndex >= 0) {
+                    closeSettingsSubpage()
+                } else {
+                    // 交回系统默认返回行为（结束 Activity）；调用后立刻恢复启用，避免下一次子页返回失效
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        })
+        refreshSettingsHomeSummaries()
+    }
+
+    private fun addSettingsNavRow(container: LinearLayout, index: Int) {
+        val row = LayoutInflater.from(this).inflate(R.layout.item_nav_setting, container, false)
+        row.tag = index
+        row.findViewById<TextView>(R.id.tvNavTitle).text = settingsSubTitles[index]
+        row.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            openSettingsSubpage(index)
+        }
+        container.addView(row)
+    }
+
+    private fun refreshSettingsHomeSummaries() {
+        for (listId in settingsHomeListIds) {
+            val list = findViewById<LinearLayout>(listId)
+            for (i in 0 until list.childCount) {
+                val row = list.getChildAt(i)
+                val index = row.tag as? Int ?: continue
+                row.findViewById<TextView>(R.id.tvNavSubtitle).text = settingsHomeSummary(index)
+            }
+        }
+    }
+
+    private fun settingsHomeSummary(index: Int): String = when (index) {
+        0 -> "${CapsuleMaterialMode.fromName(prefs.materialModeName).label} · ${prefs.capsuleFormStyle.label}"
+        1 -> "${handModelModeLabel(prefs.handModelModeName)} · 灵敏度 ${prefs.responseSensitivity}"
+        2 -> {
+            val avoid = if (prefs.autoAvoidCameraGame) "自动避让已开启" else "自动避让已关闭"
+            val landscape = if (prefs.landscapeHideCapsule) " · 横屏不显示" else ""
+            "${prefs.blacklistPackages.size} 个应用不弹出 · $avoid$landscape"
+        }
+        3 -> "权限状态检查与一键补齐"
+        4 -> "查看连接状态与授权方式"
+        5 -> "当前版本 v${currentVersionName()} · 公告与自动检查"
+        6 -> "导出、分享或恢复配置与校准"
+        7 -> if (prefs.uiStyleName == UiStyle.FRESH) "新风格" else "原风格"
+        else -> "GripSense 2.26.0 · 灵序 v42 融合版"
+    }
+
+    private fun handModelModeLabel(name: String): String = when (name) {
+        "BLEND" -> "混合模型"
+        "CLASSIC" -> "经典模型"
+        else -> "灵序模型"
+    }
+
+    private fun openSettingsSubpage(index: Int) {
+        if (index !in settingsSubPageIds.indices) return
+        currentSettingsSubIndex = index
+        findViewById<View>(R.id.settingsHomeContainer).visibility = View.GONE
+        findViewById<View>(R.id.settingsSubContainer).visibility = View.VISIBLE
+        findViewById<TextView>(R.id.tvSettingsSubTitle).text = settingsSubTitles[index]
+        settingsSubPageIds.forEachIndexed { i, id ->
+            findViewById<View>(id).visibility = if (i == index) View.VISIBLE else View.GONE
+        }
+        scrollView.scrollTo(0, 0)
+    }
+
+    /** 只切换可见性，不滚动（供 showPage 切回设置页时调用）。 */
+    private fun resetSettingsSubpageState() {
+        currentSettingsSubIndex = -1
+        findViewById<View>(R.id.settingsHomeContainer).visibility = View.VISIBLE
+        findViewById<View>(R.id.settingsSubContainer).visibility = View.GONE
+        settingsSubPageIds.forEach { findViewById<View>(it).visibility = View.GONE }
+    }
+
+    private fun closeSettingsSubpage() {
+        if (currentSettingsSubIndex < 0) return
+        resetSettingsSubpageState()
+        refreshSettingsHomeSummaries()
+        scrollView.scrollTo(0, 0)
+    }
+
     private fun showPage(index: Int) {
         val safe = index.coerceIn(0, pageIds.lastIndex)
         val targetView = findViewById<View>(pageIds[safe])
-        if (lastShownPage == safe && targetView.visibility == View.VISIBLE) return
+        if (lastShownPage == safe && targetView.visibility == View.VISIBLE) {
+            // 再次点按「设置」标签时回到设置首页（标签栏重选回到根的惯例）
+            if (safe == 3 && currentSettingsSubIndex >= 0) {
+                resetSettingsSubpageState()
+                refreshSettingsHomeSummaries()
+                scrollView.scrollTo(0, 0)
+            }
+            return
+        }
         val animateTransition = lastShownPage != -1 && lastShownPage != safe
         if (lastShownPage == 2 && safe != 2) {
             // 实验台开关只在实验页激活；切走页面立刻释放传感器流，兑现页面上的承诺。
@@ -2012,15 +2576,24 @@ class MainActivity : AppCompatActivity() {
             page.animate().cancel()
             if (i == safe) {
                 page.visibility = View.VISIBLE
-                if (animateTransition) {
+                val animatorsEnabled = android.animation.ValueAnimator.areAnimatorsEnabled()
+                if (animateTransition && animatorsEnabled) {
                     page.alpha = 0f
-                    page.translationY = dp(8f).toFloat()
+                    page.translationY = dp(6f).toFloat()
+                    // HarmonyOS 快出慢停曲线 cubic-bezier(0.22, 1, 0.36, 1)，无弹跳
+                    val curve = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+                    val duration = if (UiStyle.isFresh(this)) 260L else 150L
                     page.animate()
                         .alpha(1f)
                         .translationY(0f)
-                        .setDuration(150L)
-                        .setInterpolator(DecelerateInterpolator())
+                        .setDuration(duration)
+                        .setInterpolator(curve)
                         .start()
+                } else if (animateTransition) {
+                    // 系统减弱动效开启时仅保留极短透明度反馈，关闭一切位移
+                    page.alpha = 0f
+                    page.translationY = 0f
+                    page.animate().alpha(1f).setDuration(80L).start()
                 } else {
                     page.alpha = 1f
                     page.translationY = 0f
@@ -2035,6 +2608,11 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvTouchDiag)?.text = CallRuntime.touchDiagnosticsSummary()
         }
         scrollView.scrollTo(0, 0)
+        if (safe == 3) {
+            // 切到设置页总是从设置首页开始
+            if (currentSettingsSubIndex >= 0) resetSettingsSubpageState()
+            refreshSettingsHomeSummaries()
+        }
     }
 
     /**
@@ -2049,6 +2627,11 @@ class MainActivity : AppCompatActivity() {
         val safe = index.coerceIn(0, navIds.lastIndex)
         bottomNav.selectedItemId = navIds[safe]
         showPage(safe)
+    }
+
+    override fun onDestroy() {
+        PersonalTrainingManager.removeListener(trainDataListener)
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -2165,12 +2748,12 @@ class MainActivity : AppCompatActivity() {
             val btn = TextView(this).apply {
                 text = label
                 textSize = 12f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.apple_blue))
+                setTextColor(UiStyle.color(this@MainActivity, R.attr.gsAccent))
                 setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(14f).toFloat()
-                    setColor(ContextCompat.getColor(this@MainActivity, R.color.brand_tint_bg))
+                    setColor(UiStyle.color(this@MainActivity, R.attr.gsAccentSoft))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -2537,6 +3120,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag") // 仅 API<33 走无 flag 重载，该 flag 在旧系统不存在
     private fun registerDownloadReceiver() {
         if (downloadReceiverRegistered) return
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
@@ -2701,6 +3285,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 把个人训练数据导出为 JSONL 附件，并拉起邮件客户端发送给支持邮箱。 */
+    private fun sendTrainDataByEmail() {
+        val email = "support@7319520.xyz"
+        val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
+        val file = java.io.File(dir, PersonalTrainingManager.defaultExportFileName("jsonl"))
+        PersonalTrainingManager.exportToUri(this, Uri.fromFile(file), "jsonl") { ok, count ->
+            if (isFinishing || isDestroyed) return@exportToUri
+            if (!ok || count <= 0) {
+                Toast.makeText(
+                    this,
+                    if (ok) "还没有可发送的训练样本，请先开启采集" else "生成数据文件失败，请重试",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@exportToUri
+            }
+            try {
+                val attach = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+                val body = "这是 GripSense 导出的握姿训练数据（$count 条，仅含传感器与滑动轨迹数据），请查收附件。\n" +
+                    "应用版本：v${currentVersionName()}\n设备：${Build.MANUFACTURER} ${Build.MODEL}\n" +
+                    "系统：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n"
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "message/rfc822"
+                    putExtra(Intent.EXTRA_EMAIL, arrayOf(email))
+                    putExtra(Intent.EXTRA_SUBJECT, "[GripSense 训练数据] v${currentVersionName()} (${Build.MANUFACTURER} ${Build.MODEL})")
+                    putExtra(Intent.EXTRA_TEXT, body)
+                    putExtra(Intent.EXTRA_STREAM, attach)
+                    clipData = android.content.ClipData.newRawUri("", attach)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(send, "选择邮件应用发送给开发者"))
+            } catch (_: Throwable) {
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("feedback_email", email))
+                Toast.makeText(this, "未找到邮件应用，已复制邮箱：$email", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun openBugFeedbackEmail() {
         val email = "support@7319520.xyz"
         val subject = "[GripSense Bug 反馈] v${currentVersionName()} (${Build.MANUFACTURER} ${Build.MODEL})"
@@ -2754,7 +3376,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         val textView = TextView(this).apply {
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setTextColor(UiStyle.color(this@MainActivity, R.attr.gsTextPrimary))
             textSize = 13.5f
             setLineSpacing(0f, 1.35f)
             setPadding(dp(20f), dp(10f), dp(20f), dp(10f))
@@ -2772,7 +3394,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showPhoneActionDiagnostics() {
         val textView = TextView(this).apply {
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setTextColor(UiStyle.color(this@MainActivity, R.attr.gsTextPrimary))
             typeface = android.graphics.Typeface.MONOSPACE
             textSize = 12f
             setLineSpacing(0f, 1.3f)

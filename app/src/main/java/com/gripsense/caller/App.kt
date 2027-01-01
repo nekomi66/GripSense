@@ -15,8 +15,10 @@ class App : Application() {
         super.onCreate()
         // 固定品牌色：同一套界面在每台设备上保持一致，避免壁纸动态色把蓝/绿语义色打乱。
         instance = this
-        com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(this)
-        CallRuntime.init(this)
+        // 各模块独立兜底：任一模块初始化失败不应让整个应用冷启动闪退
+        try { com.gripsense.caller.engine.BundledModelAssetsLoader.ensureLoaded(this) } catch (t: Throwable) { Log.e(TAG, "model loader init failed", t) }
+        try { com.gripsense.caller.data.PersonalTrainingManager.init(this) } catch (t: Throwable) { Log.e(TAG, "training manager init failed", t) }
+        try { CallRuntime.init(this) } catch (t: Throwable) { Log.e(TAG, "CallRuntime init failed", t) }
         if (Settings.canDrawOverlays(this)) {
             try {
                 com.gripsense.caller.service.CallOverlayService.ensureRunning(this)

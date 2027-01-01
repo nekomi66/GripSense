@@ -30,7 +30,7 @@
             android:id="@+id/tvSceneTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="@color/text_primary"
+            android:textColor="?attr/gsTextPrimary"
             android:textSize="15.5sp" />
 
         <TextView
@@ -38,7 +38,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:textColor="@color/text_secondary"
+            android:textColor="?attr/gsTextSecondary"
             android:textSize="12.5sp" />
     </LinearLayout>
 
@@ -48,6 +48,6 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
         android:text="模拟 ›"
-        android:textColor="@color/apple_blue"
+        android:textColor="?attr/gsAccent"
         android:textSize="14sp" />
 </LinearLayout>

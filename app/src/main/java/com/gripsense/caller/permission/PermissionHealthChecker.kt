@@ -218,6 +218,7 @@ object PermissionHealthChecker {
             CapsuleMaterialMode.SYSTEM_BLUR -> BlurSupport.describeStatus(context, realCrossBlur)
             CapsuleMaterialMode.FROSTED -> "经典磨砂（自绘雾面颗粒，不依赖系统模糊开关）· 点击切换材质"
             CapsuleMaterialMode.LIQUID -> "液态玻璃（自绘折射高光，不依赖系统模糊开关）· 点击切换材质"
+            CapsuleMaterialMode.SOLID -> "纯色渐变（不依赖系统模糊，最省电）· 点击切换材质"
         }
         items.add(
             Item(

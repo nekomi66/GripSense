@@ -1,7 +1,118 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.GripSenseCaller" parent="Theme.GripSenseCaller.Base">
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- 夜间 Base 完整保留原版夜间 Material3 色角色（颜色引用自带 values-night 静态色）。 -->
+    <style name="Theme.GripSenseCaller.Base" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/apple_blue</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorPrimaryContainer">@color/apple_blue_container</item>
+        <item name="colorOnPrimaryContainer">@color/apple_blue_on_container</item>
+        <item name="colorSecondary">@color/apple_green</item>
+        <item name="colorOnSecondary">@android:color/white</item>
+        <item name="colorSecondaryContainer">@color/brand_tint_bg</item>
+        <item name="colorOnSecondaryContainer">@color/apple_blue</item>
+        <item name="colorSurface">@color/bg_page</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorSurfaceContainerLowest">@color/card_bg</item>
+        <item name="colorSurfaceContainerLow">@color/surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/surface_container_highest</item>
+        <item name="colorOutline">@color/hairline</item>
+        <item name="colorOutlineVariant">@color/card_stroke</item>
+        <item name="android:windowBackground">@color/bg_page</item>
+        <item name="android:statusBarColor">@color/status_bar_color</item>
+        <item name="android:navigationBarColor">@color/nav_bar_color</item>
+        <item name="android:colorAccent">@color/apple_blue</item>
     </style>
+    <style name="Theme.GripSenseCaller.Style1" parent="Theme.GripSenseCaller.Base">
+        <item name="colorPrimary">@color/hm_accent</item>
+        <item name="colorPrimaryContainer">@color/hm_accent_soft</item>
+        <item name="colorOnPrimaryContainer">@color/hm_accent</item>
+        <item name="colorSecondary">@color/hm_green</item>
+        <item name="colorSecondaryContainer">@color/hm_accent_soft</item>
+        <item name="colorOnSecondaryContainer">@color/hm_accent</item>
+        <item name="colorTertiary">@color/hm_primary_cta</item>
+        <item name="colorSurface">@color/hm_bg_page</item>
+        <item name="colorOnSurface">@color/hm_text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/hm_text_secondary</item>
+        <item name="colorSurfaceContainerLowest">@color/hm_card_bg</item>
+        <item name="colorSurfaceContainerLow">@color/hm_surface</item>
+        <item name="colorSurfaceContainer">@color/hm_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/hm_surface</item>
+        <item name="colorSurfaceContainerHighest">@color/hm_surface</item>
+        <item name="colorOutline">@color/hm_hairline</item>
+        <item name="colorOutlineVariant">@color/hm_card_stroke</item>
+        <item name="android:windowBackground">@color/hm_bg_page</item>
+        <item name="android:colorAccent">@color/hm_accent</item>
+        <item name="colorAccent">@color/hm_accent</item>
+        <item name="colorControlActivated">@color/hm_accent</item>
+        <item name="gsBgPage">@color/hm_bg_page</item>
+        <item name="gsCardBg">@color/hm_card_bg</item>
+        <item name="gsCardStroke">@color/hm_card_stroke</item>
+        <item name="gsSurface">@color/hm_surface</item>
+        <item name="gsTextPrimary">@color/hm_text_primary</item>
+        <item name="gsTextSecondary">@color/hm_text_secondary</item>
+        <item name="gsAccent">@color/hm_accent</item>
+        <item name="gsSwitchOn">@color/hm_accent</item>
+        <item name="gsSwitchTrack">@color/hm_segment_bg</item>
+        <item name="gsTonalBg">@color/hm_accent_soft</item>
+        <item name="gsAccentSoft">@color/hm_accent_soft</item>
+        <item name="gsGreen">@color/hm_green</item>
+        <item name="gsRed">@color/hm_red</item>
+        <item name="gsHairline">@color/hm_hairline</item>
+        <item name="gsSegmentBg">@color/hm_segment_bg</item>
+        <item name="gsSegmentSelectedBg">@color/hm_segment_selected_bg</item>
+        <item name="gsSegmentSelectedText">@color/hm_segment_selected_text</item>
+        <item name="gsPrimaryCta">@color/hm_primary_cta</item>
+        <item name="gsPillText">@color/hm_pill_text</item>
+        <item name="gsAuroraA">@color/hm_aurora_a</item>
+        <item name="gsAuroraB">@color/hm_aurora_b</item>
+        <item name="gsAuroraC">@color/hm_aurora_c</item>
+        <item name="gsCardRadius">16dp</item>
+        <item name="gsCardPlainRadius">16dp</item>
+        <item name="gsCardStrokeWidth">0dp</item>
+        <item name="gsBtnRadius">22dp</item>
+        <item name="gsSegmentThumbRadius">9dp</item>
+        <item name="gsSegmentTrackRadius">12dp</item>
+        <item name="gsConsoleRadius">12dp</item>
+        <item name="gsIsHarmony">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+    <style name="Theme.GripSenseCaller.Style2" parent="Theme.GripSenseCaller.Base">
+        <item name="gsBgPage">@color/ap_bg_page</item>
+        <item name="gsCardBg">@color/ap_card_bg</item>
+        <item name="gsCardStroke">@color/ap_card_stroke</item>
+        <item name="gsSurface">@color/ap_surface</item>
+        <item name="gsTextPrimary">@color/ap_text_primary</item>
+        <item name="gsTextSecondary">@color/ap_text_secondary</item>
+        <item name="gsAccent">@color/ap_accent</item>
+        <item name="gsSwitchOn">@color/ap_green</item>
+        <item name="gsSwitchTrack">@color/ap_switch_track</item>
+        <item name="gsTonalBg">@color/secondary_btn_bg</item>
+        <item name="gsAccentSoft">@color/ap_accent_soft</item>
+        <item name="gsGreen">@color/ap_green</item>
+        <item name="gsRed">@color/ap_red</item>
+        <item name="gsHairline">@color/ap_hairline</item>
+        <item name="gsSegmentBg">@color/ap_segment_bg</item>
+        <item name="gsSegmentSelectedBg">@color/ap_segment_selected_bg</item>
+        <item name="gsSegmentSelectedText">@color/ap_segment_selected_text</item>
+        <item name="gsPrimaryCta">@color/ap_primary_cta</item>
+        <item name="gsPillText">@color/ap_pill_text</item>
+        <item name="gsAuroraA">@color/ap_aurora_a</item>
+        <item name="gsAuroraB">@color/ap_aurora_b</item>
+        <item name="gsAuroraC">@color/ap_aurora_c</item>
+        <item name="gsCardRadius">20dp</item>
+        <item name="gsCardPlainRadius">12dp</item>
+        <item name="gsCardStrokeWidth">0.75dp</item>
+        <item name="gsBtnRadius">14dp</item>
+        <item name="gsSegmentThumbRadius">7dp</item>
+        <item name="gsSegmentTrackRadius">9dp</item>
+        <item name="gsConsoleRadius">10dp</item>
+        <item name="gsIsHarmony">false</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+    <style name="Theme.GripSenseCaller" parent="Theme.GripSenseCaller.Style2" />
 </resources>
