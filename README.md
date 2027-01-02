@@ -154,4 +154,3 @@ Copyright © 2026 Nekomi
 - 升级后请重新校准左右手（旧模板可能失效）。
 - 触摸轨迹模型识别的是操作手；无触摸时靠 IMU 姿态与个人模板判断握持手，准确性以实机为准。
 - 论文与数据来源见 `PAPERS_50plus.md`；修复与迭代记录见 `FIX_NOTES_v9.md`、`ITERATION_LOG.md`。
-- Apple 设计语言融合（10 种胶囊形态 / 修饰项 / 设置页子页结构）说明见 `APPLE_FUSION_NOTES.md`。
