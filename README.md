@@ -154,3 +154,8 @@ Copyright © 2026 Nekomi
 - 升级后请重新校准左右手（旧模板可能失效）。
 - 触摸轨迹模型识别的是操作手；无触摸时靠 IMU 姿态与个人模板判断握持手，准确性以实机为准。
 - 论文与数据来源见 `PAPERS_50plus.md`；修复与迭代记录见 `FIX_NOTES_v9.md`、`ITERATION_LOG.md`。
+
+## 许可与数据来源
+- 本项目源代码与随附的左右手模型权重（ling_seq_model.bin 等）均基于 **AGPL-3.0** 许可证开源。
+- 模型训练数据来源于公开数据集 PeerJ CS-487：Fernández et al. (2021), *Implicit detection of user handedness in touchscreen devices through interaction analysis*, DOI: 10.7717/peerj-cs.487，数据原始许可为 **CC BY 4.0**。
+- 训练前对原始数据进行了点序排序、坐标尺度换算、非重叠子轨迹切分与镜像增强加工。
