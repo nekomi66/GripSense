@@ -1,9 +1,15 @@
 package com.gripsense.caller.data
 
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import com.gripsense.caller.engine.PersonalTraceRecorder
 import com.gripsense.caller.engine.PersonalTrainingSample
 import com.gripsense.caller.engine.RawTouchPoint
@@ -15,20 +21,29 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /**
  * 个人训练数据管理器（仅在 App 主进程运行）。
  *
- * 线程与磁盘一致性约定：
- * - 所有磁盘读取、追加、重写、删除都只发生在同一个单线程 ioExecutor 上，且重写快照在任务执行时才截取，杜绝主线程旧快照覆盖新追加数据；
- * - 内存 allSamples 的读写统一经 lock 保护；clearAll 通过 dataVersion 使正在后台读取的旧磁盘快照失效；
- * - 远端 Shizuku 单批最多返回 24 条（与 GripUserService 对应），每轮 tick 最多拉 6 批，兼顾吞吐与 Binder 1MB 事务上限。
+ * 采集策略（双通道互补 + IMU 传感器）：
+ * 1. 传感器通道：开启采集时按 25Hz 录制加速度计 + 陀螺仪窗口（每 1.5s 自动结算一条样本，停止或切换左右手标签时立即结算）；
+ *    即使只握持手机不滑动，也能稳定生成握姿传感器训练样本；停止采集立即注销传感器零耗电。
+ * 2. 触控通道：
+ *    - 本页面触控（localRecorder）始终生效，不再因 Shizuku 绑定成功而被屏蔽；
+ *    - 仅当 Shizuku 远端触控探针真正处于运行态（isRemoteTouchMonitorRunning == true）时才标记 shizuku_global 并拉取跨 App 轨迹；
+ *    - 本地与远端同一笔滑动按时间戳（180ms 窗口 + 同标签）自动去重，既不丢本页滑动，也不重复记录。
+ * 3. 磁盘与线程安全：所有磁盘读写与导出都在单线程 ioExecutor 串行执行；轮询线程独立于 ioExecutor，绝不阻塞导出/清空/改标签。
  */
 object PersonalTrainingManager {
 
     private const val MAX_STORED_SAMPLES = 20_000
     private const val PULL_BATCH_SIZE = 24
     private const val MAX_PULL_ROUNDS_PER_TICK = 6
+    private const val IMU_WINDOW_MS = 1500L
+    private const val IMU_MIN_FLUSH_MS = 350L
+    private const val IMU_MIN_FRAMES = 5
+    private const val IMU_MAX_FRAMES_PER_WINDOW = 60
 
     private val lock = Any()
     private val fileLock = Any()
@@ -48,11 +63,12 @@ object PersonalTrainingManager {
     @Volatile
     private var wasRecording = false
 
-    /** 当前正在生效的采集通道说明（供 UI 显示）：shizuku_global / local_ui / none。 */
+    /** 当前正在生效的触控通道说明（供 UI 显示）：shizuku_global / local_ui / none。 */
     @Volatile
     var activeChannel: String = "none"
         private set
 
+    private var appContext: Context? = null
     private var storeFile: File? = null
     private var prefs: PrefsRepository? = null
 
@@ -60,17 +76,200 @@ object PersonalTrainingManager {
     @Volatile
     private var remoteClearPending = false
 
-    /** 以下三个状态只在单线程 ioExecutor 上访问，无需额外同步。 */
+    /** 以下状态只在单线程 ioExecutor 上访问，无需额外同步。 */
     private var shizukuFailStreak = 0
     private var lastNotifySig: String = ""
 
     /** 受 lock 保护，每次 clearAll 自增，防止后台磁盘加载覆盖刚执行的清空操作。 */
     private var dataVersion = 0L
 
+    // ===== 专用 IMU 传感器窗口录制器（仅在用户开启采集时运行） =====
+    private val imuLock = Any()
+    private var imuRunning = false
+    private var imuThread: HandlerThread? = null
+    private var imuLabel: String = "left"
+    private var imuWindowStartMs: Long = 0L
+    private var imuLastSampleMs: Long = 0L
+    private val imuBuffer = ArrayList<FloatArray>(64)
+    private val lastAccel = FloatArray(3)
+    private val lastGyro = FloatArray(3)
+    private var hasAccel = false
+    private var imuCounter: Long = 0L
+    private val imuPending = ArrayList<PersonalTrainingSample>()
+
+    private val imuListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            try {
+                onSensorChangedInner(event)
+            } catch (t: Throwable) {
+                android.util.Log.e("GripSense", "imu sensor callback failed", t)
+            }
+        }
+
+        private fun onSensorChangedInner(event: SensorEvent) {
+            val nowMs = SystemClock.elapsedRealtime()
+            val readySample: PersonalTrainingSample?
+            synchronized(imuLock) {
+                if (!imuRunning) return
+                when (event.sensor.type) {
+                    Sensor.TYPE_ACCELEROMETER -> {
+                        lastAccel[0] = event.values[0]
+                        lastAccel[1] = event.values[1]
+                        lastAccel[2] = event.values[2]
+                        hasAccel = true
+                    }
+                    Sensor.TYPE_GYROSCOPE -> {
+                        lastGyro[0] = event.values[0]
+                        lastGyro[1] = event.values[1]
+                        lastGyro[2] = event.values[2]
+                        return
+                    }
+                    else -> return
+                }
+                if (!hasAccel) return
+                // 限频到约 25Hz（>= 36ms 一帧），控制单条样本大小
+                if (imuLastSampleMs > 0L && nowMs - imuLastSampleMs < 36L) return
+                imuLastSampleMs = nowMs
+                if (imuWindowStartMs == 0L) imuWindowStartMs = nowMs
+                val tRel = (nowMs - imuWindowStartMs).toFloat()
+                if (imuBuffer.size < IMU_MAX_FRAMES_PER_WINDOW) {
+                    imuBuffer.add(
+                        floatArrayOf(
+                            tRel,
+                            lastAccel[0], lastAccel[1], lastAccel[2],
+                            lastGyro[0], lastGyro[1], lastGyro[2]
+                        )
+                    )
+                }
+                readySample = if (nowMs - imuWindowStartMs >= IMU_WINDOW_MS && imuBuffer.size >= IMU_MIN_FRAMES) {
+                    buildAndResetImuWindowLocked(nowMs)
+                } else {
+                    null
+                }
+            }
+            if (readySample != null) {
+                synchronized(imuLock) {
+                    imuPending.add(readySample)
+                    while (imuPending.size > 200) imuPending.removeAt(0)
+                }
+                ioExecutor.execute {
+                    val batch = drainImuSamples()
+                    if (batch.isNotEmpty()) {
+                        appendSamples(batch)
+                        notifyListenersIfChanged(force = true)
+                    }
+                }
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    private fun buildAndResetImuWindowLocked(nowMs: Long): PersonalTrainingSample? {
+        if (imuBuffer.size < IMU_MIN_FRAMES) {
+            imuBuffer.clear()
+            imuWindowStartMs = 0L
+            return null
+        }
+        val duration = (nowMs - imuWindowStartMs).coerceAtLeast(0L)
+        if (duration < IMU_MIN_FLUSH_MS) {
+            imuBuffer.clear()
+            imuWindowStartMs = 0L
+            return null
+        }
+        val dm = appContext?.resources?.displayMetrics
+        val sw = dm?.widthPixels?.toFloat()?.takeIf { it > 0f } ?: 1080f
+        val sh = dm?.heightPixels?.toFloat()?.takeIf { it > 0f } ?: 2340f
+        imuCounter++
+        val start = imuWindowStartMs
+        val frames = imuBuffer.map { it.copyOf() }
+        val lbl = imuLabel
+        imuBuffer.clear()
+        imuWindowStartMs = 0L
+        return PersonalTrainingSample(
+            sampleId = "imu_${start}_${imuCounter}",
+            label = lbl,
+            recordedAtMs = start,
+            durationMs = duration,
+            screenWidthPx = sw,
+            screenHeightPx = sh,
+            points = emptyList(),
+            sampleType = PersonalTrainingSample.TYPE_IMU,
+            imuPoints = frames
+        )
+    }
+
+    private fun startImuRecorder(label: String) {
+        val ctx = appContext ?: return
+        val sm = ctx.getSystemService(SensorManager::class.java) ?: return
+        synchronized(imuLock) {
+            imuLabel = if (label == "right") "right" else "left"
+            if (imuRunning) return
+            val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+            val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            val ht = HandlerThread("grip-train-imu").apply { start() }
+            val handler = Handler(ht.looper)
+            imuBuffer.clear()
+            imuWindowStartMs = 0L
+            imuLastSampleMs = 0L
+            hasAccel = false
+            lastGyro.fill(0f)
+            val ok = try {
+                sm.registerListener(imuListener, accel, 40_000, handler)
+            } catch (_: Throwable) {
+                false
+            }
+            if (!ok) {
+                try { sm.unregisterListener(imuListener) } catch (_: Throwable) {}
+                ht.quitSafely()
+                return
+            }
+            if (gyro != null) {
+                try { sm.registerListener(imuListener, gyro, 40_000, handler) } catch (_: Throwable) {}
+            }
+            imuThread = ht
+            imuRunning = true
+        }
+    }
+
+    private fun stopImuRecorderAndFlush(): List<PersonalTrainingSample> {
+        val ctx = appContext
+        val sm = ctx?.getSystemService(SensorManager::class.java)
+        val flushed: PersonalTrainingSample?
+        val ht: HandlerThread?
+        synchronized(imuLock) {
+            val nowMs = SystemClock.elapsedRealtime()
+            flushed = if (imuRunning) buildAndResetImuWindowLocked(nowMs) else null
+            imuRunning = false
+            ht = imuThread
+            imuThread = null
+            imuBuffer.clear()
+            imuWindowStartMs = 0L
+            imuLastSampleMs = 0L
+        }
+        if (sm != null) {
+            try { sm.unregisterListener(imuListener) } catch (_: Throwable) {}
+        }
+        try { ht?.quitSafely() } catch (_: Throwable) {}
+        val out = drainImuSamples().toMutableList()
+        if (flushed != null) out.add(flushed)
+        return out
+    }
+
+    private fun drainImuSamples(): List<PersonalTrainingSample> {
+        synchronized(imuLock) {
+            if (imuPending.isEmpty()) return emptyList()
+            val out = ArrayList(imuPending)
+            imuPending.clear()
+            return out
+        }
+    }
+
     fun init(context: Context) {
         synchronized(lock) {
             if (initialized) return
             val appCtx = context.applicationContext ?: context
+            appContext = appCtx
             storeFile = File(appCtx.filesDir, "personal_training_samples.jsonl")
             val p = PrefsRepository(appCtx)
             prefs = p
@@ -83,8 +282,7 @@ object PersonalTrainingManager {
             loadFromDiskSafely()
             notifyListenersIfChanged(force = true)
         }
-        // 轮询线程独立于 ioExecutor：旧实现把死循环放进单线程 ioExecutor，导致导出/清空/改标签等任务永远排不上队，
-        // 用户点击导出后回调不触发、界面无响应最终被系统杀掉。现在每次 tick 作为短任务提交到 ioExecutor 串行执行。
+        // 轮询线程独立于 ioExecutor：每次 tick 作为短任务提交，绝不阻塞导出/清空/改标签
         Thread({
             while (true) {
                 try {
@@ -102,14 +300,63 @@ object PersonalTrainingManager {
         }, "grip-personal-train-ticker").apply { isDaemon = true }.start()
     }
 
-    /** 供主进程 Activity.dispatchTouchEvent 直接投喂原始触点（保证未连 Shizuku 时也能在本页面划屏采集）。 */
-    fun onUiTouchPoints(points: List<RawTouchPoint>, nowMs: Long, screenW: Float, screenH: Float) {
+    /** 用户在 UI 切换「开始/停止采集」时立即调用，免去等待 900ms 轮询延迟。 */
+    fun onCaptureStateChanged(enabled: Boolean) {
         if (!initialized) return
-        val p = prefs ?: return
-        if (!p.trainingCaptureEnabled) return
-        if (activeChannel == "shizuku_global") return
-        localRecorder.activeLabel = p.trainingCaptureLabel
-        localRecorder.onFrame(points, nowMs, screenW, screenH)
+        val label = if (prefs?.trainingCaptureLabel == "right") "right" else "left"
+        if (enabled) {
+            try {
+                localRecorder.activeLabel = label
+                startImuRecorder(label)
+                ShizukuManager.ensureTouchMonitorRunningForTraining()
+            } catch (t: Throwable) {
+                android.util.Log.e("GripSense", "start training capture failed", t)
+            }
+        }
+        ioExecutor.execute {
+            try {
+                tick()
+            } catch (_: Throwable) {
+            }
+            notifyListenersIfChanged(force = true)
+        }
+    }
+
+    /** 用户在采集中切换左手/右手标签时，立即结算当前 IMU 窗口并切换新标签，防止串标。 */
+    fun onLabelChanged(newLabel: String) {
+        val label = if (newLabel == "right") "right" else "left"
+        if (prefs?.trainingCaptureEnabled == true) {
+            localRecorder.activeLabel = label
+        }
+        val flushed: PersonalTrainingSample?
+        synchronized(imuLock) {
+            flushed = if (imuRunning && imuLabel != label) {
+                buildAndResetImuWindowLocked(SystemClock.elapsedRealtime())
+            } else {
+                null
+            }
+            imuLabel = label
+        }
+        if (flushed != null) {
+            ioExecutor.execute {
+                appendSamples(listOf(flushed))
+                notifyListenersIfChanged(force = true)
+            }
+        }
+    }
+
+    /** 供主进程 Activity.dispatchTouchEvent 直接投喂原始触点（始终生效，不再被 Shizuku 状态误屏蔽）。 */
+    fun onUiTouchPoints(points: List<RawTouchPoint>, nowMs: Long, screenW: Float, screenH: Float) {
+        try {
+            if (!initialized) return
+            val p = prefs ?: return
+            if (!p.trainingCaptureEnabled) return
+            val label = if (p.trainingCaptureLabel == "right") "right" else "left"
+            localRecorder.activeLabel = label
+            localRecorder.onFrame(points, nowMs, screenW, screenH)
+        } catch (t: Throwable) {
+            android.util.Log.e("GripSense", "record training touch failed", t)
+        }
     }
 
     private fun tick() {
@@ -129,21 +376,32 @@ object PersonalTrainingManager {
         }
 
         if (enabled) {
+            startImuRecorder(label)
+            val imuBatch = drainImuSamples()
+            if (imuBatch.isNotEmpty()) appendSamples(imuBatch)
+
+            // 本地 UI 轨迹始终收集（永不因 Shizuku 探针无数据而被屏蔽）
+            localRecorder.activeLabel = label
+            localRecorder.expireStale(SystemClock.elapsedRealtime())
+            val localBatch = localRecorder.drainSamples(500)
+            if (localBatch.isNotEmpty()) appendSamples(localBatch)
+
+            // 仅当远端全局触控探针真正处于运行态时才拉取跨 App 轨迹并标记 shizuku_global
+            val remoteRunning = ShizukuManager.isRemoteTouchMonitorRunning()
             val cfg = "{\"enabled\":true,\"label\":\"$label\"}"
-            val firstBatch = try {
-                ShizukuManager.syncExchangeTrainingData(cfg)
-            } catch (_: Throwable) {
+            val firstBatch = if (remoteRunning) {
+                try {
+                    ShizukuManager.syncExchangeTrainingData(cfg)
+                } catch (_: Throwable) {
+                    null
+                }
+            } else {
                 null
             }
-            if (firstBatch != null) {
+
+            if (remoteRunning && firstBatch != null) {
                 shizukuFailStreak = 0
                 activeChannel = "shizuku_global"
-                // 切回全局通道时把本地已结算样本收走、丢弃本地未结算活动轨迹（全局流已包含同一触点，避免重复）
-                val localSettled = localRecorder.drainSamples(1000)
-                if (localSettled.isNotEmpty()) appendSamples(localSettled)
-                localRecorder.clearAll()
-                localRecorder.activeLabel = null
-
                 appendRemoteBatch(firstBatch)
                 var batch: List<String> = firstBatch
                 var rounds = 1
@@ -159,19 +417,7 @@ object PersonalTrainingManager {
                 }
             } else {
                 shizukuFailStreak++
-                if (activeChannel == "shizuku_global" && shizukuFailStreak < 3) {
-                    // 偶发一次 Binder 抖动不立即切本地，避免本地与远端双通道同时录同一手指
-                    localRecorder.activeLabel = null
-                } else {
-                    if (activeChannel == "shizuku_global") {
-                        localRecorder.clearAll()
-                    }
-                    activeChannel = "local_ui"
-                    localRecorder.activeLabel = label
-                    localRecorder.expireStale(android.os.SystemClock.elapsedRealtime())
-                    val local = localRecorder.drainSamples(500)
-                    if (local.isNotEmpty()) appendSamples(local)
-                }
+                activeChannel = "local_ui"
             }
             wasRecording = true
             notifyListenersIfChanged(force = false)
@@ -179,9 +425,11 @@ object PersonalTrainingManager {
             activeChannel = "none"
             shizukuFailStreak = 0
             localRecorder.activeLabel = null
+            val imuTail = stopImuRecorderAndFlush()
+            if (imuTail.isNotEmpty()) appendSamples(imuTail)
             val localTail = localRecorder.flushAndDrain()
             if (localTail.isNotEmpty()) appendSamples(localTail)
-            // 远端结算活动轨迹并循环排空直到尾部不足一批（单批 24 条体积小，不会撑爆 Binder 缓冲区）
+            // 远端结算活动轨迹并循环排空直到尾部不足一批
             val cfgStop = "{\"enabled\":false,\"label\":\"$label\"}"
             var rounds = 0
             while (rounds < 30) {
@@ -197,6 +445,12 @@ object PersonalTrainingManager {
             }
             wasRecording = false
             notifyListenersIfChanged(force = true)
+        } else if (imuRunning) {
+            val imuTail = stopImuRecorderAndFlush()
+            if (imuTail.isNotEmpty()) {
+                appendSamples(imuTail)
+                notifyListenersIfChanged(force = true)
+            }
         }
     }
 
@@ -212,10 +466,20 @@ object PersonalTrainingManager {
         synchronized(lock) {
             if (incoming.isEmpty()) return
             val existingIds = allSamples.mapTo(HashSet()) { it.sampleId }
-            val fresh = incoming.filter { it.sampleId !in existingIds }
+            val fresh = ArrayList<PersonalTrainingSample>(incoming.size)
+            for (s in incoming) {
+                if (s.sampleId in existingIds) continue
+                // 本地与 Shizuku 全局通道可能对同一笔滑动各产一条：同为 touch、同标签且起始时间差 <= 180ms 视为重复
+                if (s.sampleType == PersonalTrainingSample.TYPE_TOUCH) {
+                    val dup = isDuplicateTouchStrokeLocked(s)
+                    if (dup) continue
+                }
+                existingIds.add(s.sampleId)
+                allSamples.add(s)
+                fresh.add(s)
+            }
             if (fresh.isEmpty()) return
             toAppend = fresh
-            allSamples.addAll(fresh)
             if (allSamples.size > MAX_STORED_SAMPLES) {
                 val drop = allSamples.size - MAX_STORED_SAMPLES
                 repeat(drop) { allSamples.removeAt(0) }
@@ -224,6 +488,17 @@ object PersonalTrainingManager {
         }
         appendToDisk(toAppend)
         if (needCompact) writeSnapshotToDiskNow()
+    }
+
+    private fun isDuplicateTouchStrokeLocked(candidate: PersonalTrainingSample): Boolean {
+        val checkStart = (allSamples.size - 32).coerceAtLeast(0)
+        for (i in allSamples.size - 1 downTo checkStart) {
+            val prev = allSamples[i]
+            if (prev.sampleType != PersonalTrainingSample.TYPE_TOUCH) continue
+            if (prev.label != candidate.label) continue
+            if (abs(prev.recordedAtMs - candidate.recordedAtMs) <= 180L) return true
+        }
+        return false
     }
 
     /** 仅在 ioExecutor 上调用。 */
@@ -255,7 +530,6 @@ object PersonalTrainingManager {
                         out.write((s.toJson() + "\n").toByteArray(Charsets.UTF_8))
                     }
                 }
-                // Linux/Android 上 renameTo 对已存在目标是原子替换，无需先 delete 目标文件（避免删后崩进程丢档）
                 if (!tmp.renameTo(f)) {
                     f.writeText("", Charsets.UTF_8)
                     FileOutputStream(f, false).use { out ->
@@ -293,10 +567,7 @@ object PersonalTrainingManager {
         }
         var needCompact = badLines > 0
         synchronized(lock) {
-            if (dataVersion != versionAtStart) {
-                // 读取期间用户执行了清空，丢弃本次旧磁盘快照
-                return
-            }
+            if (dataVersion != versionAtStart) return
             val existingIds = allSamples.mapTo(HashSet()) { it.sampleId }
             for (s in loaded) {
                 if (s.sampleId !in existingIds) {
@@ -355,6 +626,11 @@ object PersonalTrainingManager {
             dataVersion++
         }
         localRecorder.clearAll()
+        synchronized(imuLock) {
+            imuBuffer.clear()
+            imuPending.clear()
+            imuWindowStartMs = 0L
+        }
         remoteClearPending = true
         ioExecutor.execute {
             val f = storeFile
@@ -405,43 +681,61 @@ object PersonalTrainingManager {
         notifyListeners()
     }
 
-    /**
-     * 通过 SAF 导出到用户选择的 uri。format: "jsonl" 或 "csv"。
-     * 导出前会把本地已结算样本和远端最近刚结算的积压批次尽量收进来，保证刚采集的数据不缺席。
-     */
+    /** 导出前把本地触控、IMU 传感器、远端 Shizuku 积压样本全部收齐，确保刚采的数据不缺席。 */
+    private fun collectAllPendingBeforeExportLockedOnIo() {
+        val imuFlushed: PersonalTrainingSample?
+        synchronized(imuLock) {
+            imuFlushed = if (imuRunning) buildAndResetImuWindowLocked(SystemClock.elapsedRealtime()) else null
+        }
+        val imuBatch = drainImuSamples().toMutableList()
+        if (imuFlushed != null) imuBatch.add(imuFlushed)
+        if (imuBatch.isNotEmpty()) appendSamples(imuBatch)
+
+        val local = localRecorder.flushAndDrain()
+        if (local.isNotEmpty()) appendSamples(local)
+
+        val p = prefs
+        if (p != null && p.trainingCaptureEnabled && ShizukuManager.isRemoteTouchMonitorRunning()) {
+            val label = if (p.trainingCaptureLabel == "right") "right" else "left"
+            val cfg = "{\"enabled\":true,\"label\":\"$label\"}"
+            var rounds = 0
+            while (rounds < 4) {
+                rounds++
+                val batch: List<String> = (try {
+                    ShizukuManager.syncExchangeTrainingData(cfg)
+                } catch (_: Throwable) {
+                    null
+                }) ?: break
+                appendRemoteBatch(batch)
+                if (batch.size < PULL_BATCH_SIZE) break
+            }
+        }
+    }
+
+    private fun formatSamples(snapshot: List<PersonalTrainingSample>, format: String): String {
+        return if (format == "csv") {
+            PersonalTrainingSample.toCsv(snapshot)
+        } else {
+            buildString {
+                for (s in snapshot) {
+                    append(s.toJson()).append('\n')
+                }
+            }
+        }
+    }
+
+    /** 通过 SAF 导出到用户选择的 uri。format: "jsonl" 或 "csv"。 */
     fun exportToUri(context: Context, uri: Uri, format: String, onDone: (Boolean, Int) -> Unit) {
         val appCtx = context.applicationContext ?: context
         ioExecutor.execute {
-            val local = localRecorder.drainSamples(2000)
-            if (local.isNotEmpty()) appendSamples(local)
-            val p = prefs
-            if (p != null && p.trainingCaptureEnabled && activeChannel == "shizuku_global") {
-                val label = if (p.trainingCaptureLabel == "right") "right" else "left"
-                val cfg = "{\"enabled\":true,\"label\":\"$label\"}"
-                var rounds = 0
-                while (rounds < 4) {
-                    rounds++
-                    val batch: List<String> = (try {
-                        ShizukuManager.syncExchangeTrainingData(cfg)
-                    } catch (_: Throwable) {
-                        null
-                    }) ?: break
-                    appendRemoteBatch(batch)
-                    if (batch.size < PULL_BATCH_SIZE) break
-                }
-            }
+            collectAllPendingBeforeExportLockedOnIo()
             val snapshot = synchronized(lock) { allSamples.toList() }
+            if (snapshot.isEmpty()) {
+                mainHandler.post { onDone(true, 0) }
+                return@execute
+            }
             val ok = try {
-                val text = if (format == "csv") {
-                    PersonalTrainingSample.toCsv(snapshot)
-                } else {
-                    buildString {
-                        for (s in snapshot) {
-                            append(s.toJson()).append('\n')
-                        }
-                    }
-                }
-                // mode "wt" 明确截断目标文件，不支持 wt 的 provider 回退默认 "w"
+                val text = formatSamples(snapshot, format)
                 val stream = try {
                     appCtx.contentResolver.openOutputStream(uri, "wt")
                 } catch (_: Throwable) {
@@ -449,6 +743,30 @@ object PersonalTrainingManager {
                 } ?: appCtx.contentResolver.openOutputStream(uri)
                 ?: throw java.io.IOException("Cannot open output stream")
                 stream.use { out ->
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            mainHandler.post { onDone(ok, snapshot.size) }
+        }
+    }
+
+    /** 直接导出到本地文件（供邮件附件发送或系统文件选择器不可用时的兜底保存）。 */
+    fun exportToFile(file: File, format: String, onDone: (Boolean, Int) -> Unit) {
+        ioExecutor.execute {
+            collectAllPendingBeforeExportLockedOnIo()
+            val snapshot = synchronized(lock) { allSamples.toList() }
+            if (snapshot.isEmpty()) {
+                mainHandler.post { onDone(true, 0) }
+                return@execute
+            }
+            val ok = try {
+                file.parentFile?.mkdirs()
+                val text = formatSamples(snapshot, format)
+                FileOutputStream(file, false).use { out ->
                     out.write(text.toByteArray(Charsets.UTF_8))
                     out.flush()
                 }

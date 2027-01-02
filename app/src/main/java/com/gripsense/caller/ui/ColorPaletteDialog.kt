@@ -9,7 +9,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.Toast
+import kotlin.math.roundToInt
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Locale
 
@@ -70,19 +70,20 @@ object ColorPaletteDialog {
             valBar.progressDrawable = gradientTrack(
                 intArrayOf(Color.BLACK, Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], 1f)))
             )
-            hueBar.progress = (hsv[0] / 360f * 360f).toInt().coerceIn(0, 360)
-            satBar.progress = (hsv[1] * 100f).toInt().coerceIn(0, 100)
-            valBar.progress = (hsv[2] * 100f).toInt().coerceIn(0, 100)
+            hueBar.progress = hsv[0].roundToInt().coerceIn(0, 360)
+            satBar.progress = (hsv[1] * 100f).roundToInt().coerceIn(0, 100)
+            valBar.progress = (hsv[2] * 100f).roundToInt().coerceIn(0, 100)
+            hexInput.error = null
             if (!fromHex) hexInput.setText(String.format(Locale.US, "#%06X", 0xFFFFFF and c))
             updating = false
         }
 
         fun bar(max: Int, onChange: (Int) -> Unit): SeekBar = SeekBar(activity).apply {
             this.max = max
-            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            thumbTintList = android.content.res.ColorStateList.valueOf(UiStyle.color(activity, com.gripsense.caller.R.attr.gsAccent))
             splitTrack = false
             setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48f))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
                     if (!fromUser || updating) return
@@ -132,20 +133,26 @@ object ColorPaletteDialog {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             rowColors.forEach { c ->
-                row.addView(View(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
-                        setMargins(dp(6f), dp(4f), dp(6f), dp(4f))
+                val cell = android.widget.FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, dp(48f), 1f)
+                    contentDescription = "预设色 #%06X".format(c and 0xFFFFFF)
+                    isFocusable = true
+                    isClickable = true
+                    setOnClickListener {
+                        Color.colorToHSV(c, hsv)
+                        refreshAll()
                     }
+                }
+                val dot = View(activity).apply {
+                    layoutParams = android.widget.FrameLayout.LayoutParams(dp(36f), dp(36f), Gravity.CENTER)
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(c)
                         setStroke(dp(1f), Color.argb(70, 128, 128, 128))
                     }
-                    setOnClickListener {
-                        Color.colorToHSV(c, hsv)
-                        refreshAll()
-                    }
-                })
+                }
+                cell.addView(dot)
+                row.addView(cell)
             }
             presetBox.addView(row)
         }
@@ -168,18 +175,21 @@ object ColorPaletteDialog {
         val scroll = android.widget.ScrollView(activity).apply { addView(content) }
         refreshAll()
 
-        MaterialAlertDialogBuilder(activity)
+        val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(title)
             .setView(scroll)
-            .setPositiveButton("应用") { _, _ ->
-                val raw = hexInput.text.toString().trim().removePrefix("#")
-                val color = if (raw.matches(Regex("^[0-9a-fA-F]{6}$"))) Color.parseColor("#$raw") else currentColor()
-                if (!raw.matches(Regex("^[0-9a-fA-F]{6}$"))) {
-                    Toast.makeText(activity, "HEX 无效，已使用滑杆当前颜色", Toast.LENGTH_SHORT).show()
-                }
-                onApply(color)
-            }
+            .setPositiveButton("应用", null)
             .setNegativeButton("取消", null)
             .show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val raw = hexInput.text.toString().trim().removePrefix("#")
+            if (!raw.matches(Regex("^[0-9a-fA-F]{6}$"))) {
+                hexInput.error = "请输入六位色值，例如 #007AFF"
+                hexInput.requestFocus()
+                return@setOnClickListener
+            }
+            onApply(Color.parseColor("#$raw"))
+            dialog.dismiss()
+        }
     }
 }

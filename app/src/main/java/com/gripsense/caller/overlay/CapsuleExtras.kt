@@ -257,9 +257,9 @@ class RibbonStripView(context: Context) : View(context) {
         paint.color = Color.argb(52, 0, 0, 0)
         canvas.drawRect(0f, half - 0.5f * density, w, half + 0.5f * density, paint)
 
-        // 顶部微高光
-        paint.color = Color.argb(if (edgeStyle == CapsuleEdgeStyle.OFF) 0 else 46, 255, 255, 255)
-        canvas.drawRect(0f, 0f, w, 1.2f * density, paint)
+        // 顶部微高光（弱化，避免看起来像一条白线）
+        paint.color = Color.argb(if (edgeStyle == CapsuleEdgeStyle.OFF) 0 else 18, 255, 255, 255)
+        canvas.drawRect(0f, 0f, w, 0.8f * density, paint)
 
         drawHalfContent(canvas, w, 0f, half, accept = true)
         drawHalfContent(canvas, w, half, h, accept = false)

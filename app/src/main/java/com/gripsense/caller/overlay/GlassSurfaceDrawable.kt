@@ -296,11 +296,11 @@ class GlassSurfaceDrawable(
             null
         }
 
-        val topSpecBase = if (dark) Color.parseColor("#30FFFFFF") else Color.parseColor("#B0FFFFFF")
+        val topSpecBase = if (dark) Color.parseColor("#26FFFFFF") else Color.parseColor("#8CFFFFFF")
         topSpecShader = LinearGradient(
-            0f, 0f, 0f, h * 0.38f,
-            scaleColorAlpha(topSpecBase, opacityScale),
-            Color.TRANSPARENT,
+            0f, 0f, 0f, h * 0.42f,
+            intArrayOf(Color.TRANSPARENT, scaleColorAlpha(topSpecBase, opacityScale), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.18f, 1f),
             Shader.TileMode.CLAMP
         )
 
@@ -406,17 +406,6 @@ class GlassSurfaceDrawable(
             canvas.drawPath(strokePath, strokeOuterPaint)
             strokeOuterPaint.shader = null
         }
-        // 6b. 高光边框「强」：顶部 1dp 镜面高光线
-        if (appearance.edgeStyle == CapsuleEdgeStyle.STRONG) {
-            overlayPaint.shader = null
-            overlayPaint.color = Color.argb(200, 255, 255, 255)
-            val lineH = maxOf(1f, density * 1f)
-            canvas.save()
-            canvas.clipRect(0f, 0f, w, h * 0.32f)
-            canvas.drawRect(0f, 0f, w, lineH, overlayPaint)
-            canvas.restore()
-        }
-
         // 7. 内层极细棱线（液态玻璃双层厚度）
         if (appearance.materialMode == CapsuleMaterialMode.LIQUID) {
             canvas.drawPath(innerStrokePath, strokeInnerPaint)

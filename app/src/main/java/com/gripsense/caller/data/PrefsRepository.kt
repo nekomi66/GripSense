@@ -82,8 +82,8 @@ class PrefsRepository(context: Context) {
 
     var uiStyleName: String
         get() {
-            // 融合版：Apple 外观（新风格）为默认；旧用户已保存的 original 仍尊重
-            val raw = prefs.getString(KEY_UI_STYLE_NAME, "fresh") ?: "fresh"
+            // 未选择过界面风格的用户沿用 2.26.0 的组件样式。
+            val raw = prefs.getString(KEY_UI_STYLE_NAME, "original") ?: "original"
             return if (raw == "fresh" || raw == "style1" || raw == "harmony") "fresh" else "original"
         }
         set(value) {

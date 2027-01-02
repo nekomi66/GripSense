@@ -128,4 +128,43 @@ class PersonalTraceRecorderTest {
         assertEquals(1, out.size)
         assertEquals("left", out[0].label)
     }
+
+    @Test
+    fun imuSampleJsonAndMixedCsvRoundTrip() {
+        val imu = PersonalTrainingSample(
+            sampleId = "imu_1000_1",
+            label = "left",
+            recordedAtMs = 1000L,
+            durationMs = 1500L,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2340f,
+            points = emptyList(),
+            sampleType = PersonalTrainingSample.TYPE_IMU,
+            imuPoints = listOf(
+                floatArrayOf(0f, -1.2f, 6.5f, 7.1f, 0.01f, -0.02f, 0.03f),
+                floatArrayOf(40f, -1.3f, 6.4f, 7.2f, 0.02f, -0.01f, 0.01f)
+            )
+        )
+        val json = imu.toJson()
+        val back = PersonalTrainingSample.fromJson(json)
+        assertNotNull("IMU JSON 应能还原", back)
+        assertEquals(PersonalTrainingSample.TYPE_IMU, back!!.sampleType)
+        assertEquals("left", back.label)
+        assertEquals(2, back.nPoints)
+        assertEquals(-1.2f, back.imuPoints[0][1], 1e-4f)
+        assertEquals(0.03f, back.imuPoints[0][6], 1e-4f)
+
+        val rec = PersonalTraceRecorder()
+        rec.activeLabel = "right"
+        feedStroke(rec, 0, 1, 0.8f, 0.7f, -0.15f, -0.12f, 10, 2000L)
+        val touch = rec.drainSamples().first()
+
+        val csv = PersonalTrainingSample.toCsv(listOf(touch, imu))
+        val lines = csv.trim().split("\n")
+        assertTrue(lines[0].contains("sample_type,ax,ay,az,gx,gy,gz"))
+        assertEquals(1 + touch.nPoints + imu.nPoints, lines.size)
+        for (line in lines.drop(1)) {
+            assertEquals(16, line.split(",").size)
+        }
+    }
 }

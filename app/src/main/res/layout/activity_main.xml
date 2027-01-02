@@ -655,7 +655,8 @@
                                     <TextView
                                         android:id="@+id/segMatSystem"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="原生毛玻璃"
@@ -664,7 +665,8 @@
                                     <TextView
                                         android:id="@+id/segMatFrosted"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="经典磨砂"
@@ -673,7 +675,8 @@
                                     <TextView
                                         android:id="@+id/segMatLiquid"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="液态玻璃"
@@ -682,7 +685,8 @@
                                     <TextView
                                         android:id="@+id/segMatSolid"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="纯色"
@@ -715,19 +719,13 @@
                                     android:textSize="13.5sp"
                                     android:textStyle="bold" />
 
-                                <HorizontalScrollView
+                                <com.google.android.material.chip.ChipGroup
+                                    android:id="@+id/skinBundleContainer"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginBottom="14dp"
-                                    android:overScrollMode="never"
-                                    android:scrollbars="none">
-
-                                    <LinearLayout
-                                        android:id="@+id/skinBundleContainer"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:orientation="horizontal" />
-                                </HorizontalScrollView>
+                                    app:chipSpacing="6dp"
+                                    app:singleLine="false" />
 
                                 <TextView
                                     android:layout_width="wrap_content"
@@ -738,21 +736,13 @@
                                     android:textSize="13.5sp"
                                     android:textStyle="bold" />
 
-                                <HorizontalScrollView
+                                <com.google.android.material.chip.ChipGroup
+                                    android:id="@+id/skinChipContainer"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:overScrollMode="never"
-                                    android:scrollbars="none">
-
-                                    <LinearLayout
-                                        android:id="@+id/skinChipContainer"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:gravity="center_vertical"
-                                        android:orientation="horizontal"
-                                        android:paddingTop="2dp"
-                                        android:paddingBottom="2dp" />
-                                </HorizontalScrollView>
+                                    android:layout_marginBottom="2dp"
+                                    app:chipSpacing="6dp"
+                                    app:singleLine="false" />
 
                                 <LinearLayout
                                     android:id="@+id/customColorRow"
@@ -779,31 +769,22 @@
                                             android:id="@+id/btnCustomHexColor"
                                             style="@style/GripTextButton"
                                             android:layout_width="wrap_content"
-                                            android:layout_height="34dp"
+                                            android:layout_height="wrap_content"
                                             android:minWidth="0dp"
-                                            android:minHeight="0dp"
+                                            android:minHeight="48dp"
                                             android:paddingStart="10dp"
                                             android:paddingEnd="6dp"
-                                            android:text="输入 HEX ›"
+                                            android:text="调色盘 ›"
                                             android:textSize="12.5sp" />
                                     </LinearLayout>
 
-                                    <HorizontalScrollView
+                                    <com.google.android.material.chip.ChipGroup
+                                        android:id="@+id/customColorSwatchContainer"
                                         android:layout_width="match_parent"
                                         android:layout_height="wrap_content"
                                         android:layout_marginTop="6dp"
-                                        android:overScrollMode="never"
-                                        android:scrollbars="none">
-
-                                        <LinearLayout
-                                            android:id="@+id/customColorSwatchContainer"
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:gravity="center_vertical"
-                                            android:orientation="horizontal"
-                                            android:paddingTop="2dp"
-                                            android:paddingBottom="2dp" />
-                                    </HorizontalScrollView>
+                                        app:chipSpacing="6dp"
+                                        app:singleLine="false" />
                                 </LinearLayout>
 
                                 <View
@@ -859,7 +840,8 @@
                                     <TextView
                                         android:id="@+id/segFormClassic"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="经典双键"
@@ -868,7 +850,8 @@
                                     <TextView
                                         android:id="@+id/segFormSwipe"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="上下滑动"
@@ -877,7 +860,8 @@
                                     <TextView
                                         android:id="@+id/segFormBubble"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="极窄气泡"
@@ -896,7 +880,8 @@
                                     <TextView
                                         android:id="@+id/segFormHorizontal"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="横向药丸"
@@ -905,7 +890,8 @@
                                     <TextView
                                         android:id="@+id/segFormMini"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="极简微丸"
@@ -914,7 +900,8 @@
                                     <TextView
                                         android:id="@+id/segFormTrio"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="三键纵排"
@@ -933,7 +920,8 @@
                                     <TextView
                                         android:id="@+id/segFormPuck"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="贴边圆盘"
@@ -942,7 +930,8 @@
                                     <TextView
                                         android:id="@+id/segFormRibbon"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="双段侧条"
@@ -951,7 +940,8 @@
                                     <TextView
                                         android:id="@+id/segFormCard"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="来电名片"
@@ -960,7 +950,8 @@
                                     <TextView
                                         android:id="@+id/segFormWave"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="声波律动"
@@ -1004,7 +995,8 @@
                                     <TextView
                                         android:id="@+id/segBtnFill"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="实心"
@@ -1013,7 +1005,8 @@
                                     <TextView
                                         android:id="@+id/segBtnOutline"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="描边"
@@ -1022,7 +1015,8 @@
                                     <TextView
                                         android:id="@+id/segBtnSoft"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="柔和"
@@ -1105,7 +1099,8 @@
                                     <TextView
                                         android:id="@+id/segSizeXS"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="特小"
@@ -1114,7 +1109,8 @@
                                     <TextView
                                         android:id="@+id/segSizeS"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="紧凑"
@@ -1123,7 +1119,8 @@
                                     <TextView
                                         android:id="@+id/segSizeM"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="标准"
@@ -1132,7 +1129,8 @@
                                     <TextView
                                         android:id="@+id/segSizeL"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="大"
@@ -1141,7 +1139,8 @@
                                     <TextView
                                         android:id="@+id/segSizeXL"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="特大"
@@ -1168,7 +1167,8 @@
                                     <TextView
                                         android:id="@+id/segCornerEdge"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="贴边"
@@ -1177,7 +1177,8 @@
                                     <TextView
                                         android:id="@+id/segCornerSquare"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="微圆"
@@ -1186,7 +1187,8 @@
                                     <TextView
                                         android:id="@+id/segCornerRound"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="圆润"
@@ -1195,7 +1197,8 @@
                                     <TextView
                                         android:id="@+id/segCornerSoft"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="柔和"
@@ -1204,7 +1207,8 @@
                                     <TextView
                                         android:id="@+id/segCornerPill"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="全圆"
@@ -1231,7 +1235,8 @@
                                     <TextView
                                         android:id="@+id/segEdgeOff"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="关闭"
@@ -1240,7 +1245,8 @@
                                     <TextView
                                         android:id="@+id/segEdgeStd"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="标准"
@@ -1249,7 +1255,8 @@
                                     <TextView
                                         android:id="@+id/segEdgeStrong"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="强"
@@ -1276,7 +1283,8 @@
                                     <TextView
                                         android:id="@+id/segShadowOff"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="关闭"
@@ -1285,7 +1293,8 @@
                                     <TextView
                                         android:id="@+id/segShadowStd"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="标准"
@@ -1294,7 +1303,8 @@
                                     <TextView
                                         android:id="@+id/segShadowStrong"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="强"
@@ -1321,7 +1331,8 @@
                                     <TextView
                                         android:id="@+id/segAnimSlide"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="侧滑"
@@ -1330,7 +1341,8 @@
                                     <TextView
                                         android:id="@+id/segAnimFade"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="淡入"
@@ -1339,7 +1351,8 @@
                                     <TextView
                                         android:id="@+id/segAnimZoom"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="缩放"
@@ -1348,7 +1361,8 @@
                                     <TextView
                                         android:id="@+id/segAnimNone"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="无"
@@ -1375,7 +1389,8 @@
                                     <TextView
                                         android:id="@+id/segPosMid"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="居中"
@@ -1384,7 +1399,8 @@
                                     <TextView
                                         android:id="@+id/segPosHigh"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="偏高"
@@ -1393,7 +1409,8 @@
                                     <TextView
                                         android:id="@+id/segPosLow"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
                                         android:text="偏低"
@@ -1423,12 +1440,11 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="6dp"
                                     android:gravity="center_vertical"
-                                    android:orientation="horizontal">
+                                    android:orientation="vertical">
 
                                     <TextView
-                                        android:layout_width="0dp"
+                                        android:layout_width="match_parent"
                                         android:layout_height="wrap_content"
-                                        android:layout_weight="1"
                                         android:text="自定义三色"
                                         android:textColor="?attr/gsTextPrimary"
                                         android:textSize="13sp" />
@@ -1436,10 +1452,10 @@
                                     <com.google.android.material.button.MaterialButton
                                         android:id="@+id/btnCustomColorA"
                                         style="@style/GripTextButton"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="34dp"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
                                         android:minWidth="0dp"
-                                        android:minHeight="0dp"
+                                        android:minHeight="48dp"
                                         android:paddingStart="8dp"
                                         android:paddingEnd="4dp"
                                         android:text="主色 A ›"
@@ -1448,10 +1464,10 @@
                                     <com.google.android.material.button.MaterialButton
                                         android:id="@+id/btnCustomColorB"
                                         style="@style/GripTextButton"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="34dp"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
                                         android:minWidth="0dp"
-                                        android:minHeight="0dp"
+                                        android:minHeight="48dp"
                                         android:paddingStart="8dp"
                                         android:paddingEnd="4dp"
                                         android:text="辅色 B ›"
@@ -1460,10 +1476,10 @@
                                     <com.google.android.material.button.MaterialButton
                                         android:id="@+id/btnCustomColorGlow"
                                         style="@style/GripTextButton"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="34dp"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
                                         android:minWidth="0dp"
-                                        android:minHeight="0dp"
+                                        android:minHeight="48dp"
                                         android:paddingStart="8dp"
                                         android:paddingEnd="4dp"
                                         android:text="发光色 ›"
@@ -1522,7 +1538,8 @@
                                         <TextView
                                             android:id="@+id/segModelNew"
                                             android:layout_width="0dp"
-                                            android:layout_height="34dp"
+                                            android:layout_height="wrap_content"
+                                            android:minHeight="48dp"
                                             android:layout_weight="1"
                                             android:gravity="center"
                                             android:text="灵序模型"
@@ -1531,7 +1548,8 @@
                                         <TextView
                                             android:id="@+id/segModelBlend"
                                             android:layout_width="0dp"
-                                            android:layout_height="34dp"
+                                            android:layout_height="wrap_content"
+                                            android:minHeight="48dp"
                                             android:layout_weight="1"
                                             android:gravity="center"
                                             android:text="混合模式"
@@ -1540,7 +1558,8 @@
                                         <TextView
                                             android:id="@+id/segModelClassic"
                                             android:layout_width="0dp"
-                                            android:layout_height="34dp"
+                                            android:layout_height="wrap_content"
+                                            android:minHeight="48dp"
                                             android:layout_weight="1"
                                             android:gravity="center"
                                             android:text="经典模型"
@@ -2138,7 +2157,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:lineSpacingMultiplier="1.25"
-                                    android:text="默认使用新风格外观；可随时一键切回原风格。"
+                                    android:text="默认沿用原风格。切换界面风格不会改变来电胶囊的外观设置。"
                                     android:textColor="?attr/gsTextSecondary"
                                     android:textSize="12.5sp" />
 
@@ -2153,19 +2172,21 @@
                                     <TextView
                                         android:id="@+id/segStyle1"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
-                                        android:text="原风格"
+                                        android:text="原风格（默认）"
                                         android:textSize="12.5sp" />
 
                                     <TextView
                                         android:id="@+id/segStyle2"
                                         android:layout_width="0dp"
-                                        android:layout_height="34dp"
+                                        android:layout_height="wrap_content"
+                                        android:minHeight="48dp"
                                         android:layout_weight="1"
                                         android:gravity="center"
-                                        android:text="新风格（默认）"
+                                        android:text="新风格"
                                         android:textSize="12.5sp" />
                                 </LinearLayout>
                             </LinearLayout>
@@ -2398,7 +2419,8 @@
                             <TextView
                                 android:id="@+id/segTrainLabelLeft"
                                 android:layout_width="0dp"
-                                android:layout_height="34dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="48dp"
                                 android:layout_weight="1"
                                 android:gravity="center"
                                 android:text="左手样本"
@@ -2407,7 +2429,8 @@
                             <TextView
                                 android:id="@+id/segTrainLabelRight"
                                 android:layout_width="0dp"
-                                android:layout_height="34dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="48dp"
                                 android:layout_weight="1"
                                 android:gravity="center"
                                 android:text="右手样本"
@@ -2490,10 +2513,13 @@
                             android:id="@+id/btnSendTrainData"
                             style="@style/GripTonalButton"
                             android:layout_width="match_parent"
-                            android:layout_height="44dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="46dp"
+                            android:paddingTop="8dp"
+                            android:paddingBottom="8dp"
                             android:layout_marginTop="8dp"
                             android:text="发给我（邮件发送至 support@7319520.xyz）"
-                            android:textSize="14sp" />
+                            android:textSize="13.5sp" />
 
                         <TextView
                             android:layout_width="match_parent"

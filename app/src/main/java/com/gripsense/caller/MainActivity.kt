@@ -38,6 +38,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.gripsense.caller.ui.ColorPaletteDialog
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
@@ -85,9 +86,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var simSceneContainer: LinearLayout
     private lateinit var settingsSwitchContainer: LinearLayout
     private lateinit var labSwitchContainer: LinearLayout
-    private lateinit var skinChipContainer: LinearLayout
+    private lateinit var skinChipContainer: com.google.android.material.chip.ChipGroup
     private lateinit var customColorRow: View
-    private lateinit var customColorSwatchContainer: LinearLayout
+    private lateinit var customColorSwatchContainer: com.google.android.material.chip.ChipGroup
     private lateinit var alwaysOnSensorContainer: LinearLayout
     private lateinit var tvRomInfo: TextView
     private lateinit var tvSimStatus: TextView
@@ -184,11 +185,12 @@ class MainActivity : AppCompatActivity() {
         val uri = res.data?.data
         if (uri != null) {
             PersonalTrainingManager.exportToUri(this, uri, "jsonl") { ok, count ->
-                Toast.makeText(
-                    this,
-                    if (ok) "已导出 $count 条个人训练样本（JSONL）" else "导出失败，请重试或换个保存位置",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val msg = when {
+                    !ok -> "导出失败，请重试或换个保存位置"
+                    count <= 0 -> "当前没有可导出的样本，请先开启采集并握持或滑动手机"
+                    else -> "已导出 $count 条个人训练样本（JSONL）"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 refreshTrainingDataUi()
             }
         }
@@ -200,11 +202,12 @@ class MainActivity : AppCompatActivity() {
         val uri = res.data?.data
         if (uri != null) {
             PersonalTrainingManager.exportToUri(this, uri, "csv") { ok, count ->
-                Toast.makeText(
-                    this,
-                    if (ok) "已导出 $count 条个人训练样本（CSV，每点一行）" else "导出失败，请重试或换个保存位置",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val msg = when {
+                    !ok -> "导出失败，请重试或换个保存位置"
+                    count <= 0 -> "当前没有可导出的样本，请先开启采集并握持或滑动手机"
+                    else -> "已导出 $count 条个人训练样本（CSV）"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 refreshTrainingDataUi()
             }
         }
@@ -275,6 +278,7 @@ class MainActivity : AppCompatActivity() {
                     val summary = com.gripsense.caller.data.ConfigBackupManager.importFromJson(raw, prefs)
                     CallRuntime.reloadFromBackup()
                     refreshUiAfterConfigRestore()
+                    if (UiStyle.isFresh(this) != (prefs.uiStyleName == UiStyle.FRESH)) recreate()
                     val calibInfo = if (summary.calibrationRestored) {
                         "，校准模板 左${summary.leftTemplateCount}/右${summary.rightTemplateCount}"
                     } else ""
@@ -549,6 +553,7 @@ class MainActivity : AppCompatActivity() {
         setupSliders()
         setupBlacklistEditor()
         setupSettingsHome()
+        if (initialPage == 3) openSettingsSubpage(savedInstanceState?.getInt(KEY_SETTINGS_SUBPAGE, -1) ?: -1)
         setupWindowInsets()
     }
 
@@ -733,8 +738,8 @@ class MainActivity : AppCompatActivity() {
         }
         tvCapsuleFormDesc.text = current.description
 
-        // 「显示来电信息」只对含来电文字的形态有效：上下滑动 / 双段侧条置灰并说明（对齐原型规则）
-        val hasHead = current != com.gripsense.caller.overlay.CapsuleFormStyle.SWIPE_VERTICAL &&
+        // 极简微丸与双段侧条没有来电文字。
+        val hasHead = current != com.gripsense.caller.overlay.CapsuleFormStyle.MINI_FLOATING &&
             current != com.gripsense.caller.overlay.CapsuleFormStyle.RIBBON
         val rowShowHead = findViewById<View>(R.id.rowShowHead)
         rowShowHead.isEnabled = hasHead
@@ -815,19 +820,19 @@ class MainActivity : AppCompatActivity() {
 
     /** 一键套装：同时设定配色 / 材质 / 圆角 / 边框 / 投影 / 按键样式。 */
     private fun renderBundleChips() {
-        val box = findViewById<LinearLayout>(R.id.skinBundleContainer) ?: return
+        val box = findViewById<com.google.android.material.chip.ChipGroup>(R.id.skinBundleContainer)
         box.removeAllViews()
         val stroke = UiStyle.color(this, R.attr.gsAccent)
         val text = UiStyle.color(this, R.attr.gsAccent)
-        for ((idx, b) in skinBundles.withIndex()) {
+        for (b in skinBundles) {
             val chip = TextView(this).apply {
                 this.text = b.name
                 textSize = 12.5f
                 setTextColor(text)
                 setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { if (idx > 0) marginStart = dp(8f) }
+                minimumHeight = dp(48f)
+                gravity = Gravity.CENTER
+                isFocusable = true
                 background = GradientDrawable().apply {
                     cornerRadius = dp(999f).toFloat()
                     setColor(Color.TRANSPARENT)
@@ -841,8 +846,8 @@ class MainActivity : AppCompatActivity() {
                     prefs.capsuleEdgeName = b.edge
                     prefs.capsuleShadowName = b.shadow
                     prefs.capsuleButtonStyleName = b.button
-                    CallRuntime.refreshAllRuntimeSettings()
-                    refreshUiAfterConfigRestore()
+                    CallRuntime.refreshOverlayVisuals()
+                    refreshAppearanceControls()
                     Toast.makeText(this@MainActivity, "已应用套装「${b.name}」", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -860,18 +865,14 @@ class MainActivity : AppCompatActivity() {
         val normalStroke = UiStyle.color(this, R.attr.gsHairline)
         val normalText = UiStyle.color(this, R.attr.gsTextPrimary)
 
-        for ((idx, preset) in CapsuleSkinPreset.entries.withIndex()) {
+        for (preset in CapsuleSkinPreset.entries) {
             val selected = preset == current
             val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12f), dp(7f), dp(14f), dp(7f))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    if (idx > 0) marginStart = dp(8f)
-                }
+                minimumHeight = dp(48f)
+                isSelected = selected
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(999f).toFloat()
@@ -925,18 +926,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderCustomColorSwatches() {
         customColorSwatchContainer.removeAllViews()
-        val swatches = com.gripsense.caller.ui.ColorPaletteDialog.PRESETS.copyOfRange(0, 12)
+        val swatches = ColorPaletteDialog.PRESETS.copyOfRange(0, 12)
         val isCustom = prefs.capsuleSkinPreset == CapsuleSkinPreset.CUSTOM
         val currentRgb = prefs.capsuleCustomTintColor and 0x00FFFFFF
         val ringColor = UiStyle.color(this, R.attr.gsAccent)
         val subtleBorder = UiStyle.color(this, R.attr.gsHairline)
 
-        for ((idx, color) in swatches.withIndex()) {
+        for (color in swatches) {
             val selected = isCustom && ((color and 0x00FFFFFF) == currentRgb)
             val swatch = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f)).apply {
-                    if (idx > 0) marginStart = dp(10f)
-                }
+                isSelected = selected
+                contentDescription = "主题色 #%06X".format(color and 0xFFFFFF)
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(color)
@@ -957,7 +957,21 @@ class MainActivity : AppCompatActivity() {
                     renderCustomColorSwatches()
                 }
             }
-            customColorSwatchContainer.addView(swatch)
+            customColorSwatchContainer.addView(swatch, dp(44f), dp(44f))
+        }
+        for ((id, color) in listOf(
+            R.id.btnCustomColorA to prefs.capsuleCustomColorA,
+            R.id.btnCustomColorB to prefs.capsuleCustomColorB,
+            R.id.btnCustomColorGlow to prefs.capsuleCustomGlow
+        )) {
+            val button = findViewById<com.google.android.material.button.MaterialButton>(id)
+            button.iconTint = null
+            button.iconSize = dp(20f)
+            button.icon = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(color)
+                setStroke(maxOf(1, dp(1f)), subtleBorder)
+            }
         }
     }
 
@@ -972,7 +986,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCustomHexColorDialog(title: String, initialColor: Int, onApply: (Int) -> Unit) {
-        com.gripsense.caller.ui.ColorPaletteDialog.show(this, title, initialColor, onApply)
+        ColorPaletteDialog.show(this, title, initialColor, onApply)
     }
 
     private fun setupAlwaysOnSensorSwitch() {
@@ -1017,50 +1031,43 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.segTrainLabelLeft).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             prefs.trainingCaptureLabel = "left"
+            PersonalTrainingManager.onLabelChanged("left")
             refreshTrainingDataUi()
         }
         findViewById<TextView>(R.id.segTrainLabelRight).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             prefs.trainingCaptureLabel = "right"
+            PersonalTrainingManager.onLabelChanged("right")
             refreshTrainingDataUi()
         }
         findViewById<View>(R.id.btnToggleTrainCapture).setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            val next = !prefs.trainingCaptureEnabled
-            prefs.trainingCaptureEnabled = next
-            if (next) {
-                ShizukuManager.ensureTouchMonitorRunningForTraining()
-                Toast.makeText(this, "已开始采集（标签：${if (prefs.trainingCaptureLabel == "left") "左手" else "右手"}）。采完一批记得先切标签或停止再换手。", Toast.LENGTH_LONG).show()
-            } else {
-                Toast.makeText(this, "已停止采集，数据已保存在本机，可直接导出", Toast.LENGTH_SHORT).show()
+            try {
+                val next = !prefs.trainingCaptureEnabled
+                prefs.trainingCaptureEnabled = next
+                PersonalTrainingManager.onCaptureStateChanged(next)
+                if (next) {
+                    Toast.makeText(
+                        this,
+                        "已开始采集（${if (prefs.trainingCaptureLabel == "left") "左手" else "右手"}）：自然握持手机或滑动屏幕即可自动记录",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(this, "已停止采集，数据已保存在本机，可直接导出或发给我", Toast.LENGTH_SHORT).show()
+                }
+                refreshTrainingDataUi()
+            } catch (t: Throwable) {
+                android.util.Log.e("GripSense", "toggle training capture failed", t)
+                Toast.makeText(this, "操作失败：${t.javaClass.simpleName}", Toast.LENGTH_SHORT).show()
             }
-            refreshTrainingDataUi()
         }
         findViewById<View>(R.id.btnExportTrainJsonl).setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/octet-stream"
-                putExtra(Intent.EXTRA_TITLE, PersonalTrainingManager.defaultExportFileName("jsonl"))
-            }
-            try {
-                exportTrainJsonlLauncher.launch(intent)
-            } catch (_: Throwable) {
-                Toast.makeText(this, "当前系统文件管理器不支持保存文件", Toast.LENGTH_SHORT).show()
-            }
+            launchTrainingExport("jsonl", "application/octet-stream", exportTrainJsonlLauncher)
         }
         findViewById<View>(R.id.btnExportTrainCsv).setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "text/csv"
-                putExtra(Intent.EXTRA_TITLE, PersonalTrainingManager.defaultExportFileName("csv"))
-            }
-            try {
-                exportTrainCsvLauncher.launch(intent)
-            } catch (_: Throwable) {
-                Toast.makeText(this, "当前系统文件管理器不支持保存文件", Toast.LENGTH_SHORT).show()
-            }
+            launchTrainingExport("csv", "text/csv", exportTrainCsvLauncher)
         }
         findViewById<View>(R.id.btnSendTrainData)?.setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1078,6 +1085,40 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
         refreshTrainingDataUi()
+    }
+
+    private fun launchTrainingExport(
+        format: String,
+        mime: String,
+        launcher: androidx.activity.result.ActivityResultLauncher<Intent>
+    ) {
+        val total = PersonalTrainingManager.summaryCounts().first
+        if (total <= 0 && !prefs.trainingCaptureEnabled) {
+            Toast.makeText(this, "当前暂无已采集样本，请先点击「开始采集」握持或滑动手机", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val fileName = PersonalTrainingManager.defaultExportFileName(format)
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime
+            putExtra(Intent.EXTRA_TITLE, fileName)
+        }
+        try {
+            launcher.launch(intent)
+        } catch (_: Throwable) {
+            // 部分系统无 SAF 文件选择器时，直接保存到应用外部下载目录并提示路径
+            val dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+            val outFile = java.io.File(dir, fileName)
+            PersonalTrainingManager.exportToFile(outFile, format) { ok, count ->
+                val msg = when {
+                    !ok -> "导出失败，请重试"
+                    count <= 0 -> "当前没有可导出的样本，请先开启采集"
+                    else -> "已导出 $count 条样本到：${outFile.absolutePath}"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                refreshTrainingDataUi()
+            }
+        }
     }
 
     private fun refreshTrainingDataUi() {
@@ -1104,10 +1145,10 @@ class MainActivity : AppCompatActivity() {
         btnToggle.text = if (enabled) "停止采集" else "开始采集"
         hintTv.text = when {
             enabled && PersonalTrainingManager.activeChannel == "shizuku_global" ->
-                "正在通过全局触控流记录：回到桌面或其他 App 滑动屏幕也会记录。当前轨迹标签为「$labelText」，换手前请先点上方切换标签或点停止。"
+                "正在采集：传感器（每 1.5 秒自动记一条）+ 全局滑动轨迹（回到桌面或其他 App 滑动也会记录）。当前标签为「$labelText」，换手前请先切换标签或停止。"
             enabled ->
-                "全局触控流未连接，当前在本 App 内采集：请直接用「$labelText」在本页面空白处或列表上自然滑动。想跨 App 全局采集可先连接 Shizuku。"
-            else -> "提示：小位移抖动与极短触点会自动过滤；建议左右手各采集 30–80 条自然滑动，导出后发给我即可做个性化微调。"
+                "正在采集：传感器（每 1.5 秒自动记一条）+ 本页面滑动轨迹。自然握持手机或在页面滑动即可累计样本；当前标签为「$labelText」，换手前请先切换标签或停止。"
+            else -> "提示：开启后会同时采集传感器数据与滑动轨迹；建议左右手各采集 20–60 条后点击「发给我」。"
         }
 
         val container = findViewById<LinearLayout>(R.id.trainSampleListContainer) ?: return
@@ -1130,7 +1171,9 @@ class MainActivity : AppCompatActivity() {
             row.setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
 
             val info = TextView(this)
-            info.text = "${if (s.label == "left") "左" else "右"}手 · ${s.nPoints}点 · ${"%.2f".format(s.durationMs / 1000f)}s"
+            val kind = if (s.sampleType == com.gripsense.caller.engine.PersonalTrainingSample.TYPE_IMU) "传感器" else "滑动"
+            val unit = if (s.sampleType == com.gripsense.caller.engine.PersonalTrainingSample.TYPE_IMU) "帧" else "点"
+            info.text = "${if (s.label == "left") "左" else "右"}手 · $kind · ${s.nPoints}$unit · ${"%.2f".format(s.durationMs / 1000f)}s"
             info.textSize = 12.5f
             info.setTextColor(UiStyle.color(this, R.attr.gsTextPrimary))
             val lpInfo = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -1445,14 +1488,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshUiAfterConfigRestore() {
+    private fun refreshAppearanceControls() {
         updateMaterialSegmentSelection()
         updateCapsuleFormSelection()
         updateCapsuleExtrasSelection()
-        updateModelSegmentSelection()
         renderSkinChips()
         renderCustomColorSwatches()
         for (refresh in capsuleOptionRefreshers) refresh()
+    }
+
+    private fun refreshUiAfterConfigRestore() {
+        refreshAppearanceControls()
+        updateModelSegmentSelection()
         alwaysOnSensorSwitch?.let { sw ->
             if (sw.isChecked != prefs.alwaysOnSensorEnabled) {
                 sw.isChecked = prefs.alwaysOnSensorEnabled
@@ -2636,6 +2683,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(KEY_SELECTED_PAGE, currentPage)
+        outState.putInt(KEY_SETTINGS_SUBPAGE, currentSettingsSubIndex)
         pendingUpdateToDownload?.let { outState.putString(KEY_PENDING_UPDATE_TO_DOWNLOAD, it.toJson()) }
         super.onSaveInstanceState(outState)
     }
@@ -3285,41 +3333,129 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 把个人训练数据导出为 JSONL 附件，并拉起邮件客户端发送给支持邮箱。 */
+    /** 把个人训练数据导出为 JSONL 附件，并拉起邮件客户端的新建邮件界面发送给支持邮箱。 */
     private fun sendTrainDataByEmail() {
         val email = "support@7319520.xyz"
         val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
         val file = java.io.File(dir, PersonalTrainingManager.defaultExportFileName("jsonl"))
-        PersonalTrainingManager.exportToUri(this, Uri.fromFile(file), "jsonl") { ok, count ->
-            if (isFinishing || isDestroyed) return@exportToUri
+        PersonalTrainingManager.exportToFile(file, "jsonl") { ok, count ->
+            if (isFinishing || isDestroyed) return@exportToFile
             if (!ok || count <= 0) {
                 Toast.makeText(
                     this,
                     if (ok) "还没有可发送的训练样本，请先开启采集" else "生成数据文件失败，请重试",
                     Toast.LENGTH_SHORT
                 ).show()
-                return@exportToUri
+                return@exportToFile
             }
-            try {
+            val subject = "[GripSense 训练数据] v${currentVersionName()} (${Build.MANUFACTURER} ${Build.MODEL})"
+            val body = "这是 GripSense 导出的握姿训练数据（$count 条，仅含传感器与滑动轨迹数据），请查收附件。\n" +
+                "应用版本：v${currentVersionName()}\n设备：${Build.MANUFACTURER} ${Build.MODEL}\n" +
+                "系统：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n"
+            val launched = try {
                 val attach = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
-                val body = "这是 GripSense 导出的握姿训练数据（$count 条，仅含传感器与滑动轨迹数据），请查收附件。\n" +
-                    "应用版本：v${currentVersionName()}\n设备：${Build.MANUFACTURER} ${Build.MODEL}\n" +
-                    "系统：Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n"
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "message/rfc822"
-                    putExtra(Intent.EXTRA_EMAIL, arrayOf(email))
-                    putExtra(Intent.EXTRA_SUBJECT, "[GripSense 训练数据] v${currentVersionName()} (${Build.MANUFACTURER} ${Build.MODEL})")
-                    putExtra(Intent.EXTRA_TEXT, body)
-                    putExtra(Intent.EXTRA_STREAM, attach)
-                    clipData = android.content.ClipData.newRawUri("", attach)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                startActivity(Intent.createChooser(send, "选择邮件应用发送给开发者"))
+                sendMailWithAttachment(email, subject, body, attach)
             } catch (_: Throwable) {
+                false
+            }
+            if (!launched) {
                 val cm = getSystemService(android.content.ClipboardManager::class.java)
                 cm?.setPrimaryClip(android.content.ClipData.newPlainText("feedback_email", email))
-                Toast.makeText(this, "未找到邮件应用，已复制邮箱：$email", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "未找到邮件客户端，已复制邮箱：$email", Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    /**
+     * 带附件的新建邮件：ACTION_SEND 是 Android 上唯一能携带 EXTRA_STREAM 附件的邮件方式。
+     * 邮件客户端通过 mailto 查询（与 Bug 反馈邮件一致）确定，优先直接打开默认邮件应用，
+     * 避免把通用分享面板/附近分享等非邮件入口混进来。
+     */
+    private fun sendMailWithAttachment(email: String, subject: String, body: String, attach: Uri): Boolean {
+        val mailProbe = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+        val mailPackages = packageManager.queryIntentActivities(mailProbe, 0)
+            .map { it.activityInfo.packageName }.distinct()
+        if (mailPackages.isEmpty()) return false
+
+        val defaultPkg = packageManager.resolveActivity(mailProbe, 0)?.activityInfo?.packageName
+            ?.takeIf { it in mailPackages }
+        val orderedPkgs = buildList {
+            if (defaultPkg != null) add(defaultPkg)
+            for (p in mailPackages) if (p != defaultPkg) add(p)
+        }
+
+        fun buildSend(pkg: String?, mime: String): Intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            if (pkg != null) setPackage(pkg)
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(email))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+            putExtra(Intent.EXTRA_STREAM, attach)
+            clipData = android.content.ClipData.newUri(contentResolver, "训练数据附件", attach)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        val mimeCandidates = listOf("message/rfc822", "application/octet-stream", "text/plain", "*/*")
+        if (defaultPkg != null || orderedPkgs.size == 1) {
+            for (targetPkg in orderedPkgs) {
+                try {
+                    grantUriPermission(targetPkg, attach, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Throwable) {
+                }
+                for (mime in mimeCandidates) {
+                    try {
+                        startActivity(buildSend(targetPkg, mime))
+                        return true
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            return false
+        }
+
+        // 多个邮件客户端且未设置默认：仅保留真正支持邮件发送的目标，再交给选择器
+        val mailComponents = mimeCandidates.asSequence()
+            .flatMap { mime ->
+                packageManager.queryIntentActivities(buildSend(null, mime), 0).asSequence()
+                    .filter { it.activityInfo.packageName in mailPackages }
+                    .map { android.content.ComponentName(it.activityInfo.packageName, it.activityInfo.name) to mime }
+            }
+            .distinctBy { it.first }
+            .toList()
+        if (mailComponents.isEmpty()) return false
+        if (mailComponents.size == 1) {
+            val (component, mime) = mailComponents.first()
+            try {
+                grantUriPermission(component.packageName, attach, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Throwable) {
+            }
+            return try {
+                startActivity(Intent(buildSend(null, mime)).setComponent(component))
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        for (pkg in mailPackages) {
+            try {
+                grantUriPermission(pkg, attach, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Throwable) {
+            }
+        }
+        val preferredMime = mailComponents.firstOrNull { it.second == "message/rfc822" }?.second
+            ?: mailComponents.first().second
+        val allowed = mailComponents.map { it.first }.toSet()
+        val exclude = packageManager.queryIntentActivities(buildSend(null, preferredMime), 0)
+            .map { android.content.ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
+            .filter { it !in allowed }
+            .toTypedArray()
+        val chooser = Intent.createChooser(buildSend(null, preferredMime), "选择邮件应用发送给开发者")
+        if (exclude.isNotEmpty()) chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, exclude)
+        return try {
+            startActivity(chooser)
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -3423,6 +3559,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val KEY_SELECTED_PAGE = "gripsense_selected_page"
+        private const val KEY_SETTINGS_SUBPAGE = "gripsense_settings_subpage"
         private const val KEY_PENDING_UPDATE_TO_DOWNLOAD = "gripsense_pending_update_to_download"
         private val shizukuIoExecutor: java.util.concurrent.ExecutorService =
             java.util.concurrent.Executors.newSingleThreadExecutor { r ->

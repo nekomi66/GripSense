@@ -57,10 +57,12 @@ object UiStyle {
         }
     }
 
-    /** 统一分段选择器选中滑块样式：原风格为白底滑块/深色文字，新风格为蓝底白字。 */
+    /** 分段选择器的文字、背景与辅助功能选中状态保持同步。 */
     fun styleSegmentButton(tv: android.widget.TextView, selected: Boolean) {
         val ctx = tv.context
         val dp = ctx.resources.displayMetrics.density
+        tv.isSelected = selected
+        tv.isFocusable = true
         if (selected) {
             val bg = GradientDrawable()
             bg.shape = GradientDrawable.RECTANGLE

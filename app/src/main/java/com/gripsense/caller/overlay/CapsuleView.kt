@@ -147,6 +147,8 @@ class CapsuleView(
     }
 
     init {
+        clipChildren = false
+        clipToPadding = false
         val bodyWidth = ScreenMetricsUtil.dp(context, 74f)
         body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -418,6 +420,9 @@ class CapsuleView(
 
         val bodyLp = body.layoutParams as LayoutParams
         bodyLp.width = bodyWidth
+        val shadowInset = CapsuleMetrics.shadowInsetPx(context, appearance.shadowStyle)
+        bodyLp.topMargin = shadowInset
+        bodyLp.bottomMargin = shadowInset
         bodyLp.height = when {
             isPuck -> sdp(132f)
             isRibbon -> sdp(196f)
@@ -653,7 +658,7 @@ class CapsuleView(
         }
 
         // 极窄气泡形态：每个会话仅自动展示一次横排毛玻璃小气泡，2.5 秒后自动收起
-        if (this.layoutModeB && !redact) {
+        if (this.layoutModeB && appearance.showHead && !redact) {
             if (bubbleDismissedForSessionId != session.sessionId) {
                 if (bubbleShownForSessionId != session.sessionId) {
                     bubbleShownForSessionId = session.sessionId
@@ -723,6 +728,7 @@ class CapsuleView(
         }
         val gapPx = when {
             isPuck && !inCall -> sdp(10f)
+            isPuck -> sdp(5f) // 134 - 2×10 内边距 - 3×34 按键，留出像素舍入余量
             isCard -> sdp(8f)
             isWave -> sdp(6f)
             horizontal -> sdp(7f)

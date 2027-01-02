@@ -16,41 +16,65 @@ data class PersonalTrainingSample(
     val durationMs: Long,
     val screenWidthPx: Float,
     val screenHeightPx: Float,
-    val points: List<FloatArray>
+    val points: List<FloatArray>,
+    val sampleType: String = TYPE_TOUCH,
+    val imuPoints: List<FloatArray> = emptyList()
 ) {
-    val nPoints: Int get() = points.size
+    val nPoints: Int get() = if (sampleType == TYPE_IMU) imuPoints.size else points.size
 
     fun clonePoints(): List<FloatArray> = points.map { it.copyOf() }
 
     fun toJson(): String {
-        val sb = StringBuilder(256 + points.size * 32)
+        val sb = StringBuilder(256 + nPoints * 40)
         sb.append("{\"format\":\"gripsense_personal_v1\"")
+        sb.append(",\"type\":\"").append(sampleType).append("\"")
         sb.append(",\"sample_id\":\"").append(sampleId).append("\"")
         sb.append(",\"label\":\"").append(label).append("\"")
         sb.append(",\"recorded_at_ms\":").append(recordedAtMs)
         sb.append(",\"duration_ms\":").append(durationMs)
         sb.append(",\"screen_w_px\":").append(fmt(screenWidthPx))
         sb.append(",\"screen_h_px\":").append(fmt(screenHeightPx))
-        sb.append(",\"n_points\":").append(points.size)
-        sb.append(",\"points\":[")
-        for (i in points.indices) {
-            if (i > 0) sb.append(',')
-            val p = points[i]
-            sb.append('[').append(p[0].toLong()).append(',')
-            sb.append(fmt(p[1])).append(',')
-            sb.append(fmt(p[2])).append(',')
-            sb.append(p[3].toInt()).append(']')
+        sb.append(",\"n_points\":").append(nPoints)
+        if (sampleType == TYPE_IMU) {
+            sb.append(",\"imu_points\":[")
+            for (i in imuPoints.indices) {
+                if (i > 0) sb.append(',')
+                val p = imuPoints[i]
+                sb.append('[').append(p[0].toLong()).append(',')
+                sb.append(fmt(p[1])).append(',')
+                sb.append(fmt(p[2])).append(',')
+                sb.append(fmt(p[3])).append(',')
+                sb.append(fmt(p[4])).append(',')
+                sb.append(fmt(p[5])).append(',')
+                sb.append(fmt(p[6])).append(']')
+            }
+            sb.append("]}")
+        } else {
+            sb.append(",\"points\":[")
+            for (i in points.indices) {
+                if (i > 0) sb.append(',')
+                val p = points[i]
+                sb.append('[').append(p[0].toLong()).append(',')
+                sb.append(fmt(p[1])).append(',')
+                sb.append(fmt(p[2])).append(',')
+                sb.append(p[3].toInt()).append(']')
+            }
+            sb.append("]}")
         }
-        sb.append("]}")
         return sb.toString()
     }
 
     companion object {
+        const val TYPE_TOUCH: String = "touch"
+        const val TYPE_IMU: String = "imu"
+
+        private val RE_TYPE = Regex("\"type\"\\s*:\\s*\"([^\"]*)\"")
         private val RE_RECORDED_AT = Regex("\"recorded_at_ms\"\\s*:\\s*(-?\\d+)")
         private val RE_DURATION = Regex("\"duration_ms\"\\s*:\\s*(-?\\d+)")
         private val RE_SAMPLE_ID = Regex("\"sample_id\"\\s*:\\s*\"([^\"]*)\"")
         private val RE_LABEL = Regex("\"label\"\\s*:\\s*\"([^\"]*)\"")
-        private val RE_POINTS = Regex("\"points\"\\s*:\\s*\\[(.*)\\]\\s*}\\s*$")
+        private val RE_POINTS = Regex("\"points\"\\s*:\\s*\\[(.*)\\]\\s*\\}\\s*$")
+        private val RE_IMU_POINTS = Regex("\"imu_points\"\\s*:\\s*\\[(.*)\\]\\s*\\}\\s*$")
         private val RE_POINT_ITEM = Regex("\\[([^\\]]+)\\]")
         private val RE_SCREEN_W = Regex("\"screen_w_px\"\\s*:\\s*(-?[0-9.]+)")
         private val RE_SCREEN_H = Regex("\"screen_h_px\"\\s*:\\s*(-?[0-9.]+)")
@@ -67,6 +91,38 @@ data class PersonalTrainingSample(
                 if (label != "left" && label != "right") return null
                 val recordedAt = longOf(RE_RECORDED_AT.find(json))
                 val sid = strOf(RE_SAMPLE_ID.find(json)).ifBlank { "s_${recordedAt}" }
+                val type = strOf(RE_TYPE.find(json)).ifBlank { TYPE_TOUCH }
+                val sw = RE_SCREEN_W.find(json)?.groupValues?.get(1)?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 1080f
+                val sh = RE_SCREEN_H.find(json)?.groupValues?.get(1)?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 2340f
+                if (type == TYPE_IMU) {
+                    val imuRaw = RE_IMU_POINTS.find(json)?.groupValues?.get(1) ?: return null
+                    val imu = ArrayList<FloatArray>()
+                    for (pm in RE_POINT_ITEM.findAll(imuRaw)) {
+                        val parts = pm.groupValues[1].split(",")
+                        if (parts.size >= 7) {
+                            val vals = FloatArray(7)
+                            var ok = true
+                            for (k in 0 until 7) {
+                                val v = parts[k].trim().toFloatOrNull()
+                                if (v == null || !v.isFinite()) { ok = false; break }
+                                vals[k] = v
+                            }
+                            if (ok) imu.add(vals)
+                        }
+                    }
+                    if (imu.isEmpty()) return null
+                    return PersonalTrainingSample(
+                        sampleId = sid,
+                        label = label,
+                        recordedAtMs = recordedAt,
+                        durationMs = longOf(RE_DURATION.find(json)),
+                        screenWidthPx = sw,
+                        screenHeightPx = sh,
+                        points = emptyList(),
+                        sampleType = TYPE_IMU,
+                        imuPoints = imu
+                    )
+                }
                 val ptsRaw = RE_POINTS.find(json)?.groupValues?.get(1) ?: return null
                 val pts = ArrayList<FloatArray>()
                 for (pm in RE_POINT_ITEM.findAll(ptsRaw)) {
@@ -81,8 +137,6 @@ data class PersonalTrainingSample(
                     }
                 }
                 if (pts.isEmpty()) return null
-                val sw = RE_SCREEN_W.find(json)?.groupValues?.get(1)?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 1080f
-                val sh = RE_SCREEN_H.find(json)?.groupValues?.get(1)?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 2340f
                 PersonalTrainingSample(
                     sampleId = sid,
                     label = label,
@@ -90,29 +144,56 @@ data class PersonalTrainingSample(
                     durationMs = longOf(RE_DURATION.find(json)),
                     screenWidthPx = sw,
                     screenHeightPx = sh,
-                    points = pts
+                    points = pts,
+                    sampleType = TYPE_TOUCH
                 )
             } catch (_: Throwable) {
                 null
             }
         }
 
-        /** 生成 CSV（长表格式，每点一行，便于 pandas / Excel 直接读取按 sample_id 分组）。 */
+        /** 生成 CSV（长表格式，每点/每帧一行，便于 pandas / Excel 直接读取按 sample_id 分组）。 */
         fun toCsv(samples: List<PersonalTrainingSample>): String {
+            val hasImu = samples.any { it.sampleType == TYPE_IMU }
             val sb = StringBuilder(1024)
-            sb.append("sample_id,label,point_index,t_rel_ms,x_norm,y_norm,major,screen_w_px,screen_h_px\n")
+            if (hasImu) {
+                sb.append("sample_id,label,point_index,t_rel_ms,x_norm,y_norm,major,screen_w_px,screen_h_px,sample_type,ax,ay,az,gx,gy,gz\n")
+            } else {
+                sb.append("sample_id,label,point_index,t_rel_ms,x_norm,y_norm,major,screen_w_px,screen_h_px\n")
+            }
             for (s in samples) {
-                for (i in s.points.indices) {
-                    val p = s.points[i]
-                    sb.append(s.sampleId).append(',')
-                    sb.append(s.label).append(',')
-                    sb.append(i).append(',')
-                    sb.append(p[0].toLong()).append(',')
-                    sb.append(fmt(p[1])).append(',')
-                    sb.append(fmt(p[2])).append(',')
-                    sb.append(p[3].toInt()).append(',')
-                    sb.append(fmt(s.screenWidthPx)).append(',')
-                    sb.append(fmt(s.screenHeightPx)).append('\n')
+                if (s.sampleType == TYPE_IMU) {
+                    for (i in s.imuPoints.indices) {
+                        val p = s.imuPoints[i]
+                        sb.append(s.sampleId).append(',')
+                        sb.append(s.label).append(',')
+                        sb.append(i).append(',')
+                        sb.append(p[0].toLong()).append(",,,0,")
+                        sb.append(fmt(s.screenWidthPx)).append(',')
+                        sb.append(fmt(s.screenHeightPx)).append(',')
+                        sb.append(TYPE_IMU).append(',')
+                        sb.append(fmt(p[1])).append(',')
+                        sb.append(fmt(p[2])).append(',')
+                        sb.append(fmt(p[3])).append(',')
+                        sb.append(fmt(p[4])).append(',')
+                        sb.append(fmt(p[5])).append(',')
+                        sb.append(fmt(p[6])).append('\n')
+                    }
+                } else {
+                    for (i in s.points.indices) {
+                        val p = s.points[i]
+                        sb.append(s.sampleId).append(',')
+                        sb.append(s.label).append(',')
+                        sb.append(i).append(',')
+                        sb.append(p[0].toLong()).append(',')
+                        sb.append(fmt(p[1])).append(',')
+                        sb.append(fmt(p[2])).append(',')
+                        sb.append(p[3].toInt()).append(',')
+                        sb.append(fmt(s.screenWidthPx)).append(',')
+                        sb.append(fmt(s.screenHeightPx))
+                        if (hasImu) sb.append(',').append(TYPE_TOUCH).append(",,,,,,")
+                        sb.append('\n')
+                    }
                 }
             }
             return sb.toString()
@@ -128,8 +209,8 @@ data class PersonalTrainingSample(
  * - 停止采集（activeLabel = null）时不再开新轨迹，但已开启的旧轨迹继续跟踪到抬起并正常结算，不丢最后一笔。
  */
 class PersonalTraceRecorder(
-    private val minPoints: Int = 6,
-    private val minChordW: Float = 0.025f,
+    private val minPoints: Int = 4,
+    private val minChordW: Float = 0.020f,
     private val timeoutMs: Long = 400L,
     private val maxPending: Int = 1000
 ) {

@@ -189,7 +189,7 @@ class OverlayWindowController(private val context: Context) {
     fun isCrossWindowBlurEnabledNow(): Boolean = blurMonitor.isCrossWindowBlurEnabled
 
     private fun isBlurActive(): Boolean {
-        return BlurSupport.isApiSupported() && blurMonitor.isCrossWindowBlurEnabled
+        return BlurSupport.isApiSupported() && blurMonitor.isCrossWindowBlurEnabled && prefs.capsuleBlurRadiusDp > 0
     }
 
     private fun edgeInsetPx(): Int = ScreenMetricsUtil.dp(context, prefs.edgeSafeInsetDp.toFloat())

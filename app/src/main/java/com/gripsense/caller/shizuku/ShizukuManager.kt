@@ -569,6 +569,16 @@ object ShizukuManager {
         }
     }
 
+    /** 检查远端全局触控探针是否真正处于运行态（仅在后台线程调用）。 */
+    fun isRemoteTouchMonitorRunning(): Boolean {
+        val s = remoteService ?: return false
+        return try {
+            s.isTouchMonitorRunning
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun syncExchangeTrainingData(configJson: String): List<String>? {
         val s = remoteService ?: return null
         return try {
